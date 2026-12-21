@@ -22,10 +22,14 @@ def build_tracker_messages(
         raise ValueError("OSC tracker mode must be 'safe' or 'extended'.")
     if not pose.valid:
         return []
-    if mode == "extended" and pose.tracker_poses:
+    lying = pose.posture.startswith("lying_") or pose.posture == "prone"
+    if mode == "extended" and pose.tracker_poses and not lying:
         by_id = {tracker.tracker_id: tracker for tracker in pose.tracker_poses}
         trackers = tuple((index, by_id[index]) for index in range(1, 9) if index in by_id)
     else:
+        # Without body sensors, chest/knee/elbow positions are only inferred.
+        # VRChat's IK can compensate better from hip + feet than from several
+        # low-confidence points, especially when the user is lying down.
         trackers = ((1, pose.hip), (3, pose.left_foot), (4, pose.right_foot))
 
     messages: list[tuple[str, list[float]]] = []
