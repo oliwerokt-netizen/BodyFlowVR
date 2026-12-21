@@ -189,3 +189,16 @@ def test_entering_lying_resets_old_upright_position_smoothing():
     assert joints["pelvis"].z == pytest.approx(expected_hip_z, abs=1e-6)
     assert joints["pelvis"].y == pytest.approx(expected_support + 0.14, abs=1e-6)
 
+    # In a lying pose, the already-filtered HMD/controller anchors must not
+    # receive a second layer of independent smoothing that makes the rig lag.
+    moved = replace(
+        lying,
+        timestamp=1.04,
+        hmd=replace(lying.hmd, position=Vec3(1.20, 0.60, 2.0)),
+        left_controller=replace(lying.left_controller, position=Vec3(0.95, 0.70, 2.45)),
+        right_controller=replace(lying.right_controller, position=Vec3(1.45, 0.70, 2.45)),
+    )
+    moved_pose = estimator.update(moved)
+    moved_joints = {joint.name: joint.position for joint in moved_pose.skeleton}
+    assert moved_joints["pelvis"].x == pytest.approx(1.20, abs=1e-6)
+
