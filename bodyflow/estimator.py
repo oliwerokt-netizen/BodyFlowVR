@@ -24,6 +24,9 @@ BED_FOOTPRINT_GRACE_M = 0.20
 # Looking upward moves the headset away from its neck pivot. Once bed mode has
 # engaged, allow that motion without immediately dropping into the pitch classifier.
 BED_HEIGHT_RELEASE_MARGIN_M = 0.18
+# Estimated vertical clearance between the HMD origin and the lying body's support plane.
+# It is height-scaled and captured once per lying episode to avoid torso drift.
+LYING_HEAD_CLEARANCE_RATIO = 0.085
 
 
 def _low_pass_alpha(cutoff_hz: float, dt: float) -> float:
@@ -182,6 +185,7 @@ class PoseEstimator:
         self._candidate_posture: str | None = None
         self._candidate_posture_frames = 0
         self._bed_lie_latched = False
+        self._lying_support_y_m: float | None = None
 
     def reset(self) -> None:
         """Clear captured references and smoothing state."""
@@ -195,6 +199,7 @@ class PoseEstimator:
         self._candidate_posture = None
         self._candidate_posture_frames = 0
         self._bed_lie_latched = False
+        self._lying_support_y_m = None
 
     def capture_standing_reference(self, frame: TrackingFrame) -> None:
         """Capture the current valid HMD height as the user's standing reference."""
@@ -225,6 +230,7 @@ class PoseEstimator:
             self._stable_posture = None
             self._candidate_posture = None
             self._candidate_posture_frames = 0
+            self._lying_support_y_m = None
             return self._invalid_pose(diagnostic)
 
         hmd = frame.hmd
@@ -279,12 +285,28 @@ class PoseEstimator:
             self._candidate_posture_frames = 0
         else:
             posture = self._stabilize_posture(posture, bed_supported)
+
+        if posture.startswith("lying_") or posture == "prone":
+            if bed_supported:
+                # The calibrated bed plane is authoritative while bed lock is active.
+                self._lying_support_y_m = self.config.bed.height_m
+            elif self._lying_support_y_m is None:
+                # Without a calibrated bed, infer the support plane from the HMD
+                # once on entry. Keeping it fixed stops head motion from dragging
+                # the entire virtual torso and leg chain through world space.
+                clearance = self.config.height_m * LYING_HEAD_CLEARANCE_RATIO
+                self._lying_support_y_m = max(0.0, hmd.position.y - clearance)
+            support_y_m = self._lying_support_y_m
+        else:
+            self._lying_support_y_m = None
+            support_y_m = 0.0
+
         hip, left_foot, right_foot = self._raw_tracker_positions(
             posture=posture,
             frame=frame,
             heading_deg=heading,
             side_roll_deg=self._side_roll_deg,
-            bed_supported=bed_supported,
+            support_y_m=support_y_m,
         )
         hip = self._smooth_position(1, hip, frame.timestamp)
         left_foot = self._smooth_position(3, left_foot, frame.timestamp)
@@ -295,7 +317,7 @@ class PoseEstimator:
         side_roll = self._side_roll_deg
         rotation = Euler3(0.0, heading, side_roll)
         skeleton, tracker_poses = self._build_skeleton(
-            frame, posture, hip, left_foot, right_foot, heading, side_roll
+            frame, posture, hip, left_foot, right_foot, heading, side_roll, support_y_m
         )
         return EstimatedPose(
             posture=posture,
@@ -321,6 +343,7 @@ class PoseEstimator:
         right_foot: Vec3,
         heading_deg: float,
         side_roll_deg: float,
+        support_y_m: float,
     ) -> tuple[tuple[SkeletonJoint, ...], tuple[TrackerPose, ...]]:
         """Build a height-scaled virtual rig; no hidden joint is treated as measured."""
         height = self.config.height_m
@@ -332,7 +355,7 @@ class PoseEstimator:
         lying = posture.startswith("lying_") or posture == "prone"
 
         if lying:
-            support_y = self.config.bed.height_m if self._bed_lie_latched else 0.0
+            support_y = support_y_m
             neck = _vec_add(head, _vec_scale(forward, height * 0.055))
             shoulder_center = Vec3(
                 head.x + forward.x * height * 0.18,
@@ -455,14 +478,14 @@ class PoseEstimator:
         frame: TrackingFrame,
         heading_deg: float,
         side_roll_deg: float,
-        bed_supported: bool,
+        support_y_m: float,
     ) -> tuple[Vec3, Vec3, Vec3]:
         head = frame.hmd.position
         height = self.config.height_m
         stance_width = height * self.config.body.stance_width_ratio
 
         if posture.startswith("lying_") or posture == "prone":
-            support_y = self.config.bed.height_m if bed_supported else 0.0
+            support_y = support_y_m
             angle = math.radians(heading_deg)
             forward_x, forward_z = math.sin(angle), math.cos(angle)
             across_x, across_z = math.cos(angle), -math.sin(angle)
