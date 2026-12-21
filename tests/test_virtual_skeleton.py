@@ -138,3 +138,54 @@ def test_un_calibrated_lying_keeps_torso_connected_and_support_plane_stable():
     second_pose = estimator.update(moved_frame)
     second = {joint.name: joint.position for joint in second_pose.skeleton}
     assert second["chest"].y == pytest.approx(first["chest"].y, abs=1e-6)
+
+def test_lying_leg_targets_stay_within_calibrated_reach():
+    config = AppConfig()
+    frame = TrackingFrame(
+        timestamp=1.0,
+        hmd=Transform(Vec3(0.0, 0.60, 0.0), Euler3(90.0, 0.0, 0.0)),
+        left_controller=Transform(Vec3(-0.25, 0.70, 0.45)),
+        right_controller=Transform(Vec3(0.25, 0.70, 0.45)),
+        connected=True,
+        source="simulator",
+    )
+    pose = PoseEstimator(config).update(frame)
+    joints = {joint.name: joint.position for joint in pose.skeleton}
+    max_leg_reach = config.height_m * (
+        config.body.thigh_ratio + config.body.shin_ratio
+    )
+    for side in ("left", "right"):
+        assert _distance(joints[f"{side}_hip"], joints[f"{side}_ankle"]) <= max_leg_reach + 1e-6
+        assert _distance(joints[f"{side}_hip"], joints[f"{side}_knee"]) == pytest.approx(
+            config.height_m * config.body.thigh_ratio, abs=1e-5
+        )
+        assert _distance(joints[f"{side}_knee"], joints[f"{side}_ankle"]) == pytest.approx(
+            config.height_m * config.body.shin_ratio, abs=1e-5
+        )
+
+
+def test_entering_lying_resets_old_upright_position_smoothing():
+    config = AppConfig()
+    estimator = PoseEstimator(config)
+    upright = _frame()
+    estimator.update(upright)
+    lying = TrackingFrame(
+        timestamp=1.02,
+        hmd=Transform(Vec3(1.0, 0.60, 2.0), Euler3(90.0, 0.0, 0.0)),
+        left_controller=Transform(Vec3(0.75, 0.70, 2.45)),
+        right_controller=Transform(Vec3(1.25, 0.70, 2.45)),
+        connected=True,
+        source="simulator",
+    )
+    pose = estimator.update(lying)
+    expected_support = max(
+        0.0, lying.hmd.position.y - config.height_m * 0.085
+    )
+    joints = {joint.name: joint.position for joint in pose.skeleton}
+    expected_hip_x = lying.hmd.position.x
+    expected_hip_z = lying.hmd.position.z + config.height_m * config.body.hip_from_head_ratio
+    assert pose.posture == "lying_back"
+    assert joints["pelvis"].x == pytest.approx(expected_hip_x, abs=1e-6)
+    assert joints["pelvis"].z == pytest.approx(expected_hip_z, abs=1e-6)
+    assert joints["pelvis"].y == pytest.approx(expected_support + 0.14, abs=1e-6)
+
