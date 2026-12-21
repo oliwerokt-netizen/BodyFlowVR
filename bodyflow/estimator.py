@@ -511,13 +511,17 @@ class PoseEstimator:
                 self.config.body.thigh_ratio + self.config.body.shin_ratio
             )
             hip_side_offset = stance_width * 0.25
-            vertical_leg_offset = 0.07
-            forward_leg_reach = math.sqrt(max(
+            vertical_leg_offset = 0.025  # hip to ankle after the ankle's 4.5 cm lift
+            max_forward_reach = math.sqrt(max(
                 0.0,
                 max_leg_reach * max_leg_reach
                 - hip_side_offset * hip_side_offset
                 - vertical_leg_offset * vertical_leg_offset,
             ))
+            forward_leg_reach = min(
+                height * self.config.body.leg_length_ratio,
+                max_forward_reach,
+            )
             foot_distance = hip_distance + forward_leg_reach
             hip = Vec3(
                 head.x + forward_x * hip_distance,
