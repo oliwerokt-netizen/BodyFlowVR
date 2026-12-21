@@ -339,8 +339,16 @@ def test_bed_lying_pose_uses_torso_and_leg_proportions_for_body_length(bed_confi
     result = estimator.update(frame(y=0.47, pitch=0.0))
 
     expected_hip_distance = bed_config.height_m * bed_config.body.hip_from_head_ratio
-    expected_foot_distance = bed_config.height_m * (
-        bed_config.body.hip_from_head_ratio + bed_config.body.leg_length_ratio
+    max_leg_reach = bed_config.height_m * (
+        bed_config.body.thigh_ratio + bed_config.body.shin_ratio
+    )
+    hip_side_offset = bed_config.height_m * bed_config.body.stance_width_ratio * 0.25
+    max_forward_reach = math.sqrt(
+        max_leg_reach**2 - hip_side_offset**2 - 0.025**2
+    )
+    expected_foot_distance = expected_hip_distance + min(
+        bed_config.height_m * bed_config.body.leg_length_ratio,
+        max_forward_reach,
     )
     assert result.hip.position.z == pytest.approx(expected_hip_distance)
     assert result.left_foot.position.z == pytest.approx(expected_foot_distance)
