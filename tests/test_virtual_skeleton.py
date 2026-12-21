@@ -217,3 +217,18 @@ def test_lying_preview_projection_preserves_full_lateral_body_width():
     )
     assert lateral[0] == pytest.approx(center[0], abs=1e-6)
     assert abs(lateral[1] - center[1]) == pytest.approx(0.20, abs=1e-6)
+
+
+def test_extended_osc_uses_only_hip_and_feet_while_lying():
+    frame = TrackingFrame(
+        timestamp=1.0,
+        hmd=Transform(Vec3(0.0, 0.60, 0.0), Euler3(90.0, 0.0, 0.0)),
+        left_controller=Transform(Vec3(-0.25, 0.70, 0.45)),
+        right_controller=Transform(Vec3(0.25, 0.70, 0.45)),
+        connected=True,
+        source="simulator",
+    )
+    pose = PoseEstimator(AppConfig()).update(frame)
+    messages = build_tracker_messages(pose, mode="extended")
+    sent_ids = {int(address.split("/")[3]) for address, _ in messages}
+    assert sent_ids == {1, 3, 4}
