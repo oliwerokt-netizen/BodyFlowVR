@@ -2,7 +2,7 @@
 
 **Trackerless body-pose estimation for VRChat · Windows 10/11 · Quest 2 PCVR**
 
-BodyFlow VR estimates hip and foot tracker poses from the headset and hand-controller poses already available through SteamVR. It is designed for Quest 2 connected to PCVR with SteamLink. It does not create physical trackers and does not require GoGo Loco; GoGo Loco can remain installed on your avatar for its animations.
+BodyFlow VR builds a connected virtual skeleton from the headset and hand-controller poses already available through SteamVR. It estimates the pelvis, chest, elbows, knees, ankles and feet with calibrated proportions, temporal filtering and constrained inverse kinematics. It is designed for Quest 2 connected to PCVR with SteamLink. It does not create physical trackers and does not require GoGo Loco; GoGo Loco can remain installed on your avatar for its animations.
 
 > **Accuracy note:** a headset and two controllers do not measure your legs, hips, or torso. BodyFlow VR infers those positions from headset/controller poses, body proportions, posture rules, bed geometry, and temporal filtering. Treat every inferred body position as an estimate, not sensor-grade full-body tracking. Outside the bed zone, head-turn-to-side-roll remains a configurable heuristic and cannot always distinguish rolling over from simply looking around. Inside the calibrated bed head-height zone, BodyFlow deliberately locks the avatar to lying on its back and ignores head pitch/yaw/roll for body posture.
 
@@ -14,7 +14,8 @@ BodyFlow VR estimates hip and foot tracker poses from the headset and hand-contr
 - Raised-bed back-lock corridor with independent mattress height and maximum headset height above the floor. While the headset is in the bed zone and below the configured entry limit, the avatar stays lying on its back regardless of head direction. A 20 cm edge allowance and an 18 cm height-release buffer prevent normal pillow/neck movement from dropping the lock. The default mattress height is **45 cm** and the default head-height limit is **60 cm**; for a 45 cm mattress and a pillow/headset position around 47 cm, try a 50 cm limit.
 - Standing, sitting, crouching, lying on the back, left-side, right-side, and prone simulator scenarios.
 - Configurable head-yaw-to-side-roll deadzone, sensitivity, and smoothing.
-- VRChat OSC preview and optional local output for hip and both feet (tracker IDs 1, 3, and 4).
+- Live connected virtual-skeleton preview with HMD/controller inputs distinguished from inferred joints.
+- VRChat OSC preview with safe hip-and-feet output (IDs 1, 3, 4) and opt-in extended output (IDs 1–8: hip, chest, feet, knees and elbows).
 - Repeatable testing with no fixed session duration; calibration settings are saved as JSON.
 
 ## Requirements
@@ -106,7 +107,7 @@ For future higher accuracy, the most meaningful upgrades are optional lower-leg/
 5. Only when the estimates look reasonable, check **Enable live OSC output**. Unchecking it or pressing **Stop** disables further output. Live output is off by default.
 6. In VRChat, complete its body-tracking calibration flow if the current avatar/instance requires it. Use a compatible avatar and verify the tracker mapping in VRChat.
 
-The first version sends only these three virtual trackers:
+Safe output mode sends only these three virtual trackers. Extended mode also emits estimated chest, knees and elbows:
 
 | VRChat tracker ID | Estimated point |
 |---:|---|
@@ -114,7 +115,7 @@ The first version sends only these three virtual trackers:
 | 3 | Left foot |
 | 4 | Right foot |
 
-Each position and rotation message contains three floats. OSC traffic is restricted to loopback; the app does not send tracking data to an external server. Simulator mode is always dry-run and cannot transmit live tracker data.
+Each position and rotation message contains three floats. Extended points are virtual estimates, not physical measurements; check their fit before using them on an avatar. Switch back to Safe mode if knee or elbow estimates drift. OSC traffic is restricted to loopback; the app does not send tracking data to an external server. Simulator mode is always dry-run and cannot transmit live tracker data.
 
 ## Profiles and files
 
@@ -163,4 +164,4 @@ python -m pytest -q
 python -m compileall -q bodyflow main.py
 ```
 
-The tests exercise the estimator, raised-bed behavior, profile validation, simulator, OpenVR matrix conversion, OSC safety gates, and tracking pipeline without requiring VR hardware. The GUI smoke test requires the PySide6 dependencies listed in `requirements.txt`.
+The tests exercise the virtual skeleton, inverse kinematics, estimator, raised-bed behavior, profile migration, simulator, OpenVR conversion, OSC safety gates, and tracking pipeline without requiring additional body-tracking hardware. The GUI smoke test requires the PySide6 dependencies listed in `requirements.txt`.
