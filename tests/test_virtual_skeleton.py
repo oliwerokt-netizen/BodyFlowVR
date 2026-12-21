@@ -202,3 +202,18 @@ def test_entering_lying_resets_old_upright_position_smoothing():
     moved_joints = {joint.name: joint.position for joint in moved_pose.skeleton}
     assert moved_joints["pelvis"].x == pytest.approx(1.20, abs=1e-6)
 
+
+
+def test_lying_preview_projection_preserves_full_lateral_body_width():
+    from bodyflow.ui.widgets import BodyPreviewWidget
+
+    forward = (0.0, 1.0)
+    right = (1.0, 0.0)
+    center = BodyPreviewWidget._project_skeleton_point(
+        Vec3(0.0, 0.0, 0.0), forward, right, True
+    )
+    lateral = BodyPreviewWidget._project_skeleton_point(
+        Vec3(0.20, 0.0, 0.0), forward, right, True
+    )
+    assert lateral[0] == pytest.approx(center[0], abs=1e-6)
+    assert abs(lateral[1] - center[1]) == pytest.approx(0.20, abs=1e-6)
