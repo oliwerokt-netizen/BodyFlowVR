@@ -16,7 +16,7 @@ def test_two_bone_solver_preserves_bone_lengths_for_reachable_target():
     middle, endpoint = solve_two_bone_ik(root, target, 0.42, 0.36, Vec3(1.0, 0.0, 0.0))
     assert distance(root, middle) == pytest.approx(0.42, abs=1e-6)
     assert distance(middle, endpoint) == pytest.approx(0.36, abs=1e-6)
-    assert endpoint == target
+    assert distance(endpoint, target) < 1e-8
 
 
 def test_two_bone_solver_clamps_unreachable_target_without_stretching():

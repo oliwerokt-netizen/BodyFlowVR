@@ -116,11 +116,20 @@ class BodyPreviewWidget(QWidget):
         joints = {joint.name: joint for joint in pose.skeleton}
         lying = pose.posture.startswith("lying_") or pose.posture == "prone"
         angle = math.radians(pose.hip.rotation.y)
-        axis = (math.sin(angle), math.cos(angle)) if lying else (math.cos(angle), -math.sin(angle))
+        forward = (math.sin(angle), math.cos(angle))
+        right = (math.cos(angle), -math.sin(angle))
+        long_axis = forward if lying else right
+        depth_axis = right if lying else forward
         samples = []
         for joint in pose.skeleton:
             point = joint.position
-            samples.append((joint.name, point.x * axis[0] + point.z * axis[1], point.y))
+            along_depth = point.x * depth_axis[0] + point.z * depth_axis[1]
+            along_body = point.x * long_axis[0] + point.z * long_axis[1]
+            # A small oblique depth component keeps left/right limbs distinct
+            # while retaining the body's long axis in lying previews.
+            screen_x = along_body + 0.35 * along_depth
+            screen_y = point.y - 0.16 * along_depth
+            samples.append((joint.name, screen_x, screen_y))
         min_x, max_x = min(v[1] for v in samples), max(v[1] for v in samples)
         min_y, max_y = min(v[2] for v in samples), max(v[2] for v in samples)
         span_x, span_y = max(0.30, max_x-min_x), max(0.30, max_y-min_y)

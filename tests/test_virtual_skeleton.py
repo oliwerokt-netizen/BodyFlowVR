@@ -2,7 +2,7 @@ from dataclasses import replace
 import math
 
 from bodyflow.estimator import PoseEstimator
-from bodyflow.models import AppConfig, Euler3, TrackingFrame, Transform, Vec3
+from bodyflow.models import AppConfig, Euler3, TrackerPose, TrackingFrame, Transform, Vec3
 from bodyflow.osc import build_tracker_messages
 
 
@@ -67,3 +67,14 @@ def test_extended_mode_falls_back_to_safe_for_old_pose_models():
     pose = PoseEstimator(AppConfig()).update(_frame())
     legacy = replace(pose, tracker_poses=())
     assert len(build_tracker_messages(legacy, mode="extended")) == 6
+
+def test_extended_mode_skips_only_a_non_finite_virtual_tracker():
+    pose = PoseEstimator(AppConfig()).update(_frame())
+    bad_tracker = TrackerPose(5, Vec3(float("nan"), 0.0, 0.0), pose.tracker_poses[4].rotation)
+    corrupted = replace(
+        pose,
+        tracker_poses=tuple(bad_tracker if item.tracker_id == 5 else item for item in pose.tracker_poses),
+    )
+    messages = build_tracker_messages(corrupted, mode="extended")
+    sent_ids = {int(address.split("/")[3]) for address, _ in messages}
+    assert sent_ids == {1, 2, 3, 4, 6, 7, 8}

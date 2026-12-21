@@ -6,7 +6,7 @@ BodyFlow VR builds a connected virtual skeleton from the headset and hand-contro
 
 > **Accuracy note:** a headset and two controllers do not measure your legs, hips, or torso. BodyFlow VR infers those positions from headset/controller poses, body proportions, posture rules, bed geometry, and temporal filtering. Treat every inferred body position as an estimate, not sensor-grade full-body tracking. Outside the bed zone, head-turn-to-side-roll remains a configurable heuristic and cannot always distinguish rolling over from simply looking around. Inside the calibrated bed head-height zone, BodyFlow deliberately locks the avatar to lying on its back and ignores head pitch/yaw/roll for body posture.
 
-## Features in this first build
+## Features
 
 - Dashboard with a live estimated-body preview and connection status.
 - Body height and body-proportion calibration. The starting height is **173.5 cm**.

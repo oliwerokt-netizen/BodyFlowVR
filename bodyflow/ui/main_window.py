@@ -168,7 +168,7 @@ class MainWindow(QMainWindow):
         stats.addWidget(self.confidence_value, 0, 2)
         layout.addLayout(stats)
 
-        preview_card = self._card("LIVE BODY PREVIEW", "Hip and feet are estimated from headset/controller movement")
+        preview_card = self._card("LIVE BODY PREVIEW", "Connected virtual skeleton · real input anchors and inferred joints shown separately")
         preview_content = self._card_body(preview_card)
         preview_layout = QVBoxLayout(preview_content)
         self.body_preview = BodyPreviewWidget()
