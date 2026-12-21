@@ -24,6 +24,7 @@ def test_default_profile_uses_supplied_height_and_bed_height():
     assert config.bed.length_m is None
     assert config.bed.calibrated is False
     assert config.osc_tracker_mode == "safe"
+    assert config.update_hz == 72
 
 
 def test_default_body_proportions_are_conservative():

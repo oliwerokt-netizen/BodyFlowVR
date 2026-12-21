@@ -357,6 +357,9 @@ class PoseEstimator:
         right_hip = _vec_add(hip, _vec_scale(right, half_hip))
         left_ankle = Vec3(left_foot.x, left_foot.y + 0.045, left_foot.z)
         right_ankle = Vec3(right_foot.x, right_foot.y + 0.045, right_foot.z)
+        foot_length = height * self.config.body.foot_length_ratio
+        left_toe = _vec_add(left_foot, _vec_scale(forward, foot_length))
+        right_toe = _vec_add(right_foot, _vec_scale(forward, foot_length))
 
         thigh = height * self.config.body.thigh_ratio
         shin = height * self.config.body.shin_ratio
@@ -434,6 +437,8 @@ class PoseEstimator:
             joint("right_ankle", right_ankle, 0.52),
             joint("left_foot", left_foot, 0.52),
             joint("right_foot", right_foot, 0.52),
+            joint("left_toe", left_toe, 0.46),
+            joint("right_toe", right_toe, 0.46),
         )
         trackers = (
             TrackerPose(1, hip, rotation), TrackerPose(2, chest, rotation),

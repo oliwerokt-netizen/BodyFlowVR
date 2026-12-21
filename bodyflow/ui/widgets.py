@@ -159,8 +159,8 @@ class BodyPreviewWidget(QWidget):
             ("left_shoulder","left_elbow"),("left_elbow","left_hand"),
             ("right_shoulder","right_elbow"),("right_elbow","right_hand"),
             ("pelvis","left_hip"),("pelvis","right_hip"),
-            ("left_hip","left_knee"),("left_knee","left_ankle"),("left_ankle","left_foot"),
-            ("right_hip","right_knee"),("right_knee","right_ankle"),("right_ankle","right_foot"),
+            ("left_hip","left_knee"),("left_knee","left_ankle"),("left_ankle","left_foot"),("left_foot","left_toe"),
+            ("right_hip","right_knee"),("right_knee","right_ankle"),("right_ankle","right_foot"),("right_foot","right_toe"),
         )
         painter.setPen(QPen(QColor("#34415B"), 10, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         for a,b in bones:

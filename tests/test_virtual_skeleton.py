@@ -1,6 +1,8 @@
 from dataclasses import replace
 import math
 
+import pytest
+
 from bodyflow.estimator import PoseEstimator
 from bodyflow.models import AppConfig, Euler3, TrackerPose, TrackingFrame, Transform, Vec3
 from bodyflow.osc import build_tracker_messages
@@ -78,3 +80,25 @@ def test_extended_mode_skips_only_a_non_finite_virtual_tracker():
     messages = build_tracker_messages(corrupted, mode="extended")
     sent_ids = {int(address.split("/")[3]) for address, _ in messages}
     assert sent_ids == {1, 2, 3, 4, 6, 7, 8}
+
+def _distance(a, b):
+    return math.sqrt((a.x-b.x)**2 + (a.y-b.y)**2 + (a.z-b.z)**2)
+
+
+def test_limb_ik_preserves_calibrated_arm_and_leg_lengths_when_reachable():
+    config = AppConfig()
+    pose = PoseEstimator(config).update(_frame())
+    joints = {joint.name: joint.position for joint in pose.skeleton}
+    height = config.height_m
+    assert _distance(joints["left_shoulder"], joints["left_elbow"]) == pytest.approx(
+        height * config.body.upper_arm_ratio, abs=1e-5
+    )
+    assert _distance(joints["left_elbow"], joints["left_hand"]) == pytest.approx(
+        height * config.body.forearm_ratio, abs=1e-5
+    )
+    assert _distance(joints["left_hip"], joints["left_knee"]) == pytest.approx(
+        height * config.body.thigh_ratio, abs=1e-5
+    )
+    assert _distance(joints["left_knee"], joints["left_ankle"]) == pytest.approx(
+        height * config.body.shin_ratio, abs=1e-5
+    )

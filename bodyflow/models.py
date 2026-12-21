@@ -69,7 +69,7 @@ class AppConfig:
     body: BodyProportions = field(default_factory=BodyProportions)
     osc_host: str = "127.0.0.1"
     osc_port: int = 9000
-    update_hz: int = 30
+    update_hz: int = 72
     smoothing: float = 0.25
     side_roll_enabled: bool = True
     side_roll_deadzone_deg: float = 12.0

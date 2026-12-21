@@ -14,7 +14,8 @@ BodyFlow VR builds a connected virtual skeleton from the headset and hand-contro
 - Raised-bed back-lock corridor with independent mattress height and maximum headset height above the floor. While the headset is in the bed zone and below the configured entry limit, the avatar stays lying on its back regardless of head direction. A 20 cm edge allowance and an 18 cm height-release buffer prevent normal pillow/neck movement from dropping the lock. The default mattress height is **45 cm** and the default head-height limit is **60 cm**; for a 45 cm mattress and a pillow/headset position around 47 cm, try a 50 cm limit.
 - Standing, sitting, crouching, lying on the back, left-side, right-side, and prone simulator scenarios.
 - Configurable head-yaw-to-side-roll deadzone, sensitivity, and smoothing.
-- Live connected virtual-skeleton preview with HMD/controller inputs distinguished from inferred joints.
+- 72 Hz default pose-processing loop with lightweight deterministic inverse kinematics; actual timing follows SteamVR sample availability and PC scheduling.
+- Live connected virtual-skeleton preview with HMD/controller inputs distinguished from inferred joints, including ankle, foot and toe landmarks.
 - VRChat OSC preview with safe hip-and-feet output (IDs 1, 3, 4) and opt-in extended output (IDs 1–8: hip, chest, feet, knees and elbows).
 - Repeatable testing with no fixed session duration; calibration settings are saved as JSON.
 
