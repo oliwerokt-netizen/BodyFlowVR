@@ -111,6 +111,28 @@ class BodyPreviewWidget(QWidget):
 
 
     @staticmethod
+    def _project_skeleton_point(
+        point: Vec3,
+        forward: tuple[float, float],
+        right: tuple[float, float],
+        lying: bool,
+    ) -> tuple[float, float]:
+        """Project the rig without collapsing its lateral width when supine."""
+        along_depth = point.x * right[0] + point.z * right[1]
+        along_body = (
+            point.x * forward[0] + point.z * forward[1]
+            if lying
+            else point.x * right[0] + point.z * right[1]
+        )
+        if lying:
+            # Top-down orthographic projection: body length is horizontal and
+            # full left/right width is vertical. The previous 0.16 multiplier
+            # compressed lateral anatomy into a nearly flat line.
+            return along_body, -along_depth
+        along_forward = point.x * forward[0] + point.z * forward[1]
+        return along_body + 0.35 * along_forward, point.y - 0.16 * along_forward
+
+    @staticmethod
     def _paint_skeleton(painter: QPainter, bounds, pose: EstimatedPose) -> None:
         """Render the inferred rig and show which landmarks are actual VR inputs."""
         joints = {joint.name: joint for joint in pose.skeleton}
@@ -125,10 +147,9 @@ class BodyPreviewWidget(QWidget):
             point = joint.position
             along_depth = point.x * depth_axis[0] + point.z * depth_axis[1]
             along_body = point.x * long_axis[0] + point.z * long_axis[1]
-            # A small oblique depth component keeps left/right limbs distinct
-            # while retaining the body's long axis in lying previews.
-            screen_x = along_body + 0.35 * along_depth
-            screen_y = point.y - 0.16 * along_depth
+            screen_x, screen_y = BodyPreviewWidget._project_skeleton_point(
+                point, forward, right, lying
+            )
             samples.append((joint.name, screen_x, screen_y))
         min_x, max_x = min(v[1] for v in samples), max(v[1] for v in samples)
         min_y, max_y = min(v[2] for v in samples), max(v[2] for v in samples)
