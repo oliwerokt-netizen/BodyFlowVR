@@ -186,6 +186,7 @@ class PoseEstimator:
         self._candidate_posture_frames = 0
         self._bed_lie_latched = False
         self._lying_support_y_m: float | None = None
+        self._last_output_lying: bool | None = None
 
     def reset(self) -> None:
         """Clear captured references and smoothing state."""
@@ -200,6 +201,7 @@ class PoseEstimator:
         self._candidate_posture_frames = 0
         self._bed_lie_latched = False
         self._lying_support_y_m = None
+        self._last_output_lying = None
 
     def capture_standing_reference(self, frame: TrackingFrame) -> None:
         """Capture the current valid HMD height as the user's standing reference."""
@@ -231,6 +233,7 @@ class PoseEstimator:
             self._candidate_posture = None
             self._candidate_posture_frames = 0
             self._lying_support_y_m = None
+            self._last_output_lying = None
             return self._invalid_pose(diagnostic)
 
         hmd = frame.hmd
@@ -285,6 +288,15 @@ class PoseEstimator:
             self._candidate_posture_frames = 0
         else:
             posture = self._stabilize_posture(posture, bed_supported)
+
+        output_is_lying = posture.startswith("lying_") or posture == "prone"
+        if self._last_output_lying is not None and output_is_lying != self._last_output_lying:
+            # Never blend a standing/crouching tracker position into a lying
+            # pose (or vice versa). The first sample in the new posture seeds
+            # each filter at the current geometry instead of interpolating
+            # through an anatomically impossible in-between body.
+            self._position_filters.clear()
+        self._last_output_lying = output_is_lying
 
         if posture.startswith("lying_") or posture == "prone":
             if bed_supported:
@@ -358,14 +370,14 @@ class PoseEstimator:
             support_y = support_y_m
             neck = _vec_add(head, _vec_scale(forward, height * 0.055))
             shoulder_center = Vec3(
-                head.x + forward.x * height * 0.18,
+                head.x + forward.x * height * 0.13,
                 support_y + 0.17,
-                head.z + forward.z * height * 0.18,
+                head.z + forward.z * height * 0.13,
             )
             chest = Vec3(
-                head.x + forward.x * height * 0.27,
+                head.x + forward.x * height * 0.17,
                 support_y + 0.16,
-                head.z + forward.z * height * 0.27,
+                head.z + forward.z * height * 0.17,
             )
         else:
             neck = Vec3(head.x, head.y - height * 0.055, head.z)
@@ -492,10 +504,21 @@ class PoseEstimator:
             # `hip_from_head_ratio` is the head-to-hip torso segment; the
             # calibrated leg ratio then extends from the hip to the feet.
             hip_distance = height * self.config.body.hip_from_head_ratio
-            foot_distance = height * (
-                self.config.body.hip_from_head_ratio
-                + self.config.body.leg_length_ratio
+            # Place the feet at the actual two-segment leg reach. The old
+            # fixed 0.50-height extension exceeded thigh+shin length once the
+            # vertical and lateral offsets were included, forcing IK to clamp.
+            max_leg_reach = height * (
+                self.config.body.thigh_ratio + self.config.body.shin_ratio
             )
+            hip_side_offset = stance_width * 0.25
+            vertical_leg_offset = 0.07
+            forward_leg_reach = math.sqrt(max(
+                0.0,
+                max_leg_reach * max_leg_reach
+                - hip_side_offset * hip_side_offset
+                - vertical_leg_offset * vertical_leg_offset,
+            ))
+            foot_distance = hip_distance + forward_leg_reach
             hip = Vec3(
                 head.x + forward_x * hip_distance,
                 support_y + 0.14,
