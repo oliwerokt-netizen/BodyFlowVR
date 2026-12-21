@@ -1,0 +1,13 @@
+BODYFLOW VR — SMART BED SETUP
+
+1. Connect the Quest 2 through SteamLink and start SteamVR. In BodyFlow, press Start tracking.
+2. Open Bed setup. Wait for the yellow HEADSET marker and teal STEAMVR PLAY AREA outline.
+3. Lie on your pillow, face toward your feet, and press Set bed here. Your HMD is placed on the pillow/head edge.
+4. Adjust width and length (defaults are 1.00 m × 2.00 m). Drag the bed to move it, drag the purple R handle to rotate it, and drag a corner to resize it.
+5. Set Mattress height from floor. For the stated 45 cm bed, enter 45 cm.
+6. Set Head height limit from floor. This is the maximum HMD height for initial entry into the bed movement zone. For a headset position around 47 cm, try 50 cm. Try 60 cm for a larger vertical corridor.
+7. Press Apply bed measurements if you edited numeric fields, then Save bed setup.
+
+The head-height limit is measured from the SteamVR standing-space floor. When the headset enters the bed zone at or below this height, the avatar locks lying on its back regardless of whether you look straight ahead, up, down, or turn your head. The bed zone has a 20 cm movement allowance around the outline to account for normal headset movement as your head pivots on the pillow. After the lock engages, it stays active until the headset rises more than 18 cm above the configured limit or leaves that expanded zone. This only changes the virtual avatar, not your physical body. Chaperone boundary reading is read-only and optional; it does not change SteamVR room setup.
+
+Pose smoothing: BodyFlow filters all three emitted tracker positions and body yaw/roll with a speed-adaptive One Euro filter. Slow movement is smoothed more to reduce jitter; quick movement is followed more closely. The posture label also ignores a single-frame flicker. Lower Movement smoothing values mean smoother output, while higher values mean faster response.

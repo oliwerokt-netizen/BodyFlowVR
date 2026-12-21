@@ -1,0 +1,482 @@
+"""Conservative headset-only body pose estimation with bed-aware support."""
+
+from __future__ import annotations
+
+import math
+
+from .geometry import point_in_bed, wrap_degrees
+from .models import (
+    AppConfig,
+    EstimatedPose,
+    Euler3,
+    TrackerPose,
+    TrackingFrame,
+    Vec3,
+)
+
+
+# The calibrated HMD point is placed at the pillow/head edge. A small spatial
+# grace area prevents normal neck motion from crossing that exact rectangle edge.
+BED_FOOTPRINT_GRACE_M = 0.20
+# Looking upward moves the headset away from its neck pivot. Once bed mode has
+# engaged, allow that motion without immediately dropping into the pitch classifier.
+BED_HEIGHT_RELEASE_MARGIN_M = 0.18
+
+
+def _low_pass_alpha(cutoff_hz: float, dt: float) -> float:
+    """Return the exponential low-pass blend factor for a cutoff and sample interval."""
+    tau = 1.0 / (2.0 * math.pi * max(1e-4, cutoff_hz))
+    return 1.0 / (1.0 + tau / max(1e-4, dt))
+
+
+class _OneEuroFilter:
+    """Small timestamp-aware 1€ filter for real-time tracker signals."""
+
+    def __init__(
+        self,
+        *,
+        min_cutoff_hz: float,
+        beta: float,
+        derivative_cutoff_hz: float = 1.0,
+        fallback_dt: float = 1.0 / 30.0,
+    ) -> None:
+        self.min_cutoff_hz = max(1e-3, float(min_cutoff_hz))
+        self.beta = max(0.0, float(beta))
+        self.derivative_cutoff_hz = max(1e-3, float(derivative_cutoff_hz))
+        self.fallback_dt = max(1e-4, float(fallback_dt))
+        self.value: float | None = None
+        self.derivative = 0.0
+        self.timestamp: float | None = None
+
+    def reset(self) -> None:
+        self.value = None
+        self.derivative = 0.0
+        self.timestamp = None
+
+    def filter(self, sample: float, timestamp: float) -> float:
+        """Filter one finite sample while adapting cutoff to its filtered speed."""
+        if not math.isfinite(sample):
+            raise ValueError("filter sample must be finite")
+        if self.value is None:
+            self.value = sample
+            self.timestamp = timestamp if math.isfinite(timestamp) else None
+            return sample
+
+        dt = self.fallback_dt
+        if (
+            math.isfinite(timestamp)
+            and self.timestamp is not None
+            and timestamp > self.timestamp
+            and timestamp - self.timestamp <= 1.0
+        ):
+            dt = timestamp - self.timestamp
+
+        raw_derivative = (sample - self.value) / dt
+        derivative_alpha = _low_pass_alpha(self.derivative_cutoff_hz, dt)
+        self.derivative += derivative_alpha * (raw_derivative - self.derivative)
+        cutoff_hz = self.min_cutoff_hz + self.beta * abs(self.derivative)
+        value_alpha = _low_pass_alpha(cutoff_hz, dt)
+        self.value += value_alpha * (sample - self.value)
+
+        if math.isfinite(timestamp):
+            if self.timestamp is None or timestamp > self.timestamp:
+                self.timestamp = timestamp
+        elif self.timestamp is not None:
+            self.timestamp += dt
+        return self.value
+
+
+def _filter_angle(filter_: _OneEuroFilter, angle_deg: float, timestamp: float) -> float:
+    """Filter an angle along its shortest wrapped path (including ±180°)."""
+    if filter_.value is None:
+        unwrapped = angle_deg
+    else:
+        previous_wrapped = wrap_degrees(filter_.value)
+        unwrapped = filter_.value + wrap_degrees(angle_deg - previous_wrapped)
+    return wrap_degrees(filter_.filter(unwrapped, timestamp))
+
+
+def classify_posture(
+    frame: TrackingFrame,
+    config: AppConfig,
+    standing_hmd_height_m: float,
+    bed_lie_latched: bool = False,
+) -> tuple[str, float, bool, str]:
+    """Classify posture from HMD height/orientation and calibrated bed support.
+
+    This is a heuristic, not measured full-body tracking. The raised mattress
+    is treated as a local support plane only when the bed rectangle is calibrated.
+    """
+    if not frame.connected or not frame.hmd.valid:
+        return "invalid", 0.0, False, "Headset tracking is disconnected or invalid."
+
+    position = frame.hmd.position
+    rotation = frame.hmd.rotation
+    if not all(math.isfinite(value) for value in (
+        position.x, position.y, position.z,
+        rotation.x, rotation.y, rotation.z,
+    )):
+        return "invalid", 0.0, False, "Headset pose contains non-finite values."
+
+    reference_height = standing_hmd_height_m
+    if not math.isfinite(reference_height) or reference_height <= 0.0:
+        reference_height = max(1.0, config.height_m * 0.95)
+
+    pitch = wrap_degrees(rotation.x)
+    roll = wrap_degrees(rotation.z)
+    lying_orientation = abs(pitch) >= 55.0 or abs(roll) >= 55.0
+
+    # The user controls the maximum HMD height above the SteamVR floor.
+    # On initial entry, the user-configured limit is the maximum HMD height.
+    # While latched, the extra vertical allowance absorbs ordinary head pivot.
+    upper_corridor = config.bed.head_height_limit_m + (
+        BED_HEIGHT_RELEASE_MARGIN_M if bed_lie_latched else 0.0
+    )
+    bed_candidate = point_in_bed(
+        position.x, position.z, config.bed, margin_m=BED_FOOTPRINT_GRACE_M
+    )
+    bed_supported = bed_candidate and 0.04 <= position.y <= upper_corridor
+    floor_supported = 0.04 <= position.y <= 0.82 and lying_orientation
+
+    if bed_supported:
+        # The calibrated bed corridor is an explicit user intent signal. The
+        # virtual body stays supine regardless of where the user looks.
+        height_note = (
+            "within the configured entry height"
+            if position.y <= config.bed.head_height_limit_m
+            else "within the latched head-movement height buffer"
+        )
+        diagnostic = (
+            f"Bed height corridor back-lock active: headset is inside the expanded bed movement zone and "
+            f"{height_note}; head orientation is ignored."
+        )
+        return "lying_back", 0.96, True, diagnostic
+
+    if floor_supported:
+        posture = "prone" if pitch <= -55.0 else "lying_back"
+        return posture, 0.88, False, "Lying estimate supported by floor-level headset height."
+
+    upright = abs(pitch) < 35.0 and abs(roll) < 35.0
+    if upright and position.y >= reference_height * 0.78:
+        return "standing", 0.90, False, "Upright headset near standing reference height."
+    if position.y >= reference_height * 0.65:
+        return "crouching", 0.72, False, "Headset height is below standing reference."
+    return "sitting", 0.76, False, "Low upright headset position; body pose is estimated."
+
+
+class PoseEstimator:
+    """Stateful posture estimator with filtered positions and body orientation."""
+
+    def __init__(self, config: AppConfig):
+        self.config = config
+        self.standing_hmd_height_m = config.height_m * 0.95
+        self._neutral_heading_deg: float | None = None
+        self._position_filters: dict[int, tuple[_OneEuroFilter, _OneEuroFilter, _OneEuroFilter]] = {}
+        self._heading_filter = self._make_angle_filter()
+        self._side_roll_filter = self._make_angle_filter()
+        self._side_roll_deg = 0.0
+        self._stable_posture: str | None = None
+        self._candidate_posture: str | None = None
+        self._candidate_posture_frames = 0
+        self._bed_lie_latched = False
+
+    def reset(self) -> None:
+        """Clear captured references and smoothing state."""
+        self.standing_hmd_height_m = self.config.height_m * 0.95
+        self._neutral_heading_deg = None
+        self._position_filters.clear()
+        self._heading_filter = self._make_angle_filter()
+        self._side_roll_filter = self._make_angle_filter()
+        self._side_roll_deg = 0.0
+        self._stable_posture = None
+        self._candidate_posture = None
+        self._candidate_posture_frames = 0
+        self._bed_lie_latched = False
+
+    def capture_standing_reference(self, frame: TrackingFrame) -> None:
+        """Capture the current valid HMD height as the user's standing reference."""
+        if frame.connected and frame.hmd.valid and frame.hmd.position.y > 0.5:
+            self.standing_hmd_height_m = frame.hmd.position.y
+
+    def capture_neutral_heading(self, frame: TrackingFrame) -> None:
+        """Capture the current HMD yaw as the neutral lying/body heading."""
+        if frame.connected and frame.hmd.valid:
+            self._neutral_heading_deg = _estimate_body_heading(frame)
+            self._side_roll_filter = self._make_angle_filter()
+            self._side_roll_filter.filter(0.0, frame.timestamp)
+            self._side_roll_deg = 0.0
+
+    def update(self, frame: TrackingFrame) -> EstimatedPose:
+        """Estimate hip/feet from a frame; invalid samples never reuse old poses."""
+        posture, confidence, bed_supported, diagnostic = classify_posture(
+            frame, self.config, self.standing_hmd_height_m, self._bed_lie_latched
+        )
+        # The height release margin applies only while inside the expanded bed
+        # head-movement envelope; leaving that envelope clears support immediately.
+        self._bed_lie_latched = bed_supported
+        if posture == "invalid":
+            self._position_filters.clear()
+            self._heading_filter = self._make_angle_filter()
+            self._side_roll_filter = self._make_angle_filter()
+            self._side_roll_deg = 0.0
+            self._stable_posture = None
+            self._candidate_posture = None
+            self._candidate_posture_frames = 0
+            return self._invalid_pose(diagnostic)
+
+        hmd = frame.hmd
+        is_lying = posture in {"lying_back", "prone"}
+        if self._neutral_heading_deg is None:
+            if self.config.bed.calibrated:
+                self._neutral_heading_deg = wrap_degrees(self.config.bed.heading_deg)
+            else:
+                self._neutral_heading_deg = _estimate_body_heading(frame)
+
+        if bed_supported:
+            # Head movement is not evidence of torso roll while bed lock is active.
+            target_roll = 0.0
+        elif is_lying and self.config.side_roll_enabled:
+            yaw_delta = wrap_degrees(hmd.rotation.y - self._neutral_heading_deg)
+            deadzone = self.config.side_roll_deadzone_deg
+            if abs(yaw_delta) <= deadzone:
+                target_roll = 0.0
+            else:
+                magnitude = (abs(yaw_delta) - deadzone) * self.config.side_roll_sensitivity
+                target_roll = math.copysign(min(90.0, magnitude), yaw_delta)
+        else:
+            target_roll = 0.0
+
+        self._side_roll_deg = max(
+            -90.0,
+            min(90.0, _filter_angle(self._side_roll_filter, target_roll, frame.timestamp)),
+        )
+        if bed_supported:
+            posture = "lying_back"
+        elif is_lying:
+            if self._side_roll_deg >= 35.0:
+                posture = "lying_right"
+            elif self._side_roll_deg <= -35.0:
+                posture = "lying_left"
+            elif posture != "prone":
+                posture = "lying_back"
+
+        heading_target = (
+            wrap_degrees(self.config.bed.heading_deg)
+            if bed_supported
+            else self._neutral_heading_deg
+            if is_lying and self._neutral_heading_deg is not None
+            else _estimate_body_heading(frame)
+        )
+        heading = _filter_angle(self._heading_filter, heading_target, frame.timestamp)
+        if frame.source == "simulator" and not bed_supported:
+            # Simulator scenarios are explicit test selections, not noisy live
+            # classifications, so they should update on the very next frame.
+            self._stable_posture = posture
+            self._candidate_posture = None
+            self._candidate_posture_frames = 0
+        else:
+            posture = self._stabilize_posture(posture, bed_supported)
+        hip, left_foot, right_foot = self._raw_tracker_positions(
+            posture=posture,
+            frame=frame,
+            heading_deg=heading,
+            side_roll_deg=self._side_roll_deg,
+            bed_supported=bed_supported,
+        )
+        hip = self._smooth_position(1, hip, frame.timestamp)
+        left_foot = self._smooth_position(3, left_foot, frame.timestamp)
+        right_foot = self._smooth_position(4, right_foot, frame.timestamp)
+
+        # Keep the filtered roll through posture transitions so returning to
+        # neutral or entering back-locked bed mode eases rather than snaps.
+        side_roll = self._side_roll_deg
+        rotation = Euler3(0.0, heading, side_roll)
+        return EstimatedPose(
+            posture=posture,
+            confidence=max(0.0, min(1.0, confidence)),
+            hip=TrackerPose(1, hip, rotation),
+            left_foot=TrackerPose(3, left_foot, rotation),
+            right_foot=TrackerPose(4, right_foot, rotation),
+            side_roll_deg=side_roll,
+            bed_supported=bed_supported,
+            valid=True,
+            diagnostic=diagnostic,
+        )
+
+    def _raw_tracker_positions(
+        self,
+        *,
+        posture: str,
+        frame: TrackingFrame,
+        heading_deg: float,
+        side_roll_deg: float,
+        bed_supported: bool,
+    ) -> tuple[Vec3, Vec3, Vec3]:
+        head = frame.hmd.position
+        height = self.config.height_m
+        stance_width = height * self.config.body.stance_width_ratio
+
+        if posture.startswith("lying_") or posture == "prone":
+            support_y = self.config.bed.height_m if bed_supported else 0.0
+            angle = math.radians(heading_deg)
+            forward_x, forward_z = math.sin(angle), math.cos(angle)
+            across_x, across_z = math.cos(angle), -math.sin(angle)
+            # `hip_from_head_ratio` is the head-to-hip torso segment; the
+            # calibrated leg ratio then extends from the hip to the feet.
+            hip_distance = height * self.config.body.hip_from_head_ratio
+            foot_distance = height * (
+                self.config.body.hip_from_head_ratio
+                + self.config.body.leg_length_ratio
+            )
+            hip = Vec3(
+                head.x + forward_x * hip_distance,
+                support_y + 0.14,
+                head.z + forward_z * hip_distance,
+            )
+            foot_center_x = head.x + forward_x * foot_distance
+            foot_center_z = head.z + forward_z * foot_distance
+            left = Vec3(
+                foot_center_x - across_x * stance_width / 2.0,
+                support_y + 0.07,
+                foot_center_z - across_z * stance_width / 2.0,
+            )
+            right = Vec3(
+                foot_center_x + across_x * stance_width / 2.0,
+                support_y + 0.07,
+                foot_center_z + across_z * stance_width / 2.0,
+            )
+            return hip, left, right
+
+        if posture == "standing":
+            hip_y = max(0.0, head.y - height * self.config.body.hip_from_head_ratio)
+            foot_forward = 0.20
+        elif posture == "crouching":
+            hip_y = max(0.20, head.y - height * 0.36)
+            foot_forward = 0.18
+        else:  # sitting
+            hip_y = max(0.15, head.y - height * 0.38)
+            foot_forward = 0.38
+
+        hip = Vec3(head.x, hip_y, head.z)
+        angle = math.radians(heading_deg)
+        forward_x, forward_z = math.sin(angle), math.cos(angle)
+        across_x, across_z = math.cos(angle), -math.sin(angle)
+        foot_center_x = head.x + forward_x * foot_forward
+        foot_center_z = head.z + forward_z * foot_forward
+        left = Vec3(
+            foot_center_x - across_x * stance_width / 2.0,
+            0.06,
+            foot_center_z - across_z * stance_width / 2.0,
+        )
+        right = Vec3(
+            foot_center_x + across_x * stance_width / 2.0,
+            0.06,
+            foot_center_z + across_z * stance_width / 2.0,
+        )
+        return hip, left, right
+
+    def _filter_min_cutoff_hz(self) -> float:
+        # The existing slider has always used lower values for more smoothing.
+        # Map it to the 1€ minimum cutoff without changing saved profile semantics.
+        return 0.65 + 1.20 * self.config.smoothing
+
+    def _make_angle_filter(self) -> _OneEuroFilter:
+        return _OneEuroFilter(
+            min_cutoff_hz=self._filter_min_cutoff_hz(),
+            beta=0.001,
+            fallback_dt=1.0 / float(self.config.update_hz),
+        )
+
+    def _make_position_filter(self) -> tuple[_OneEuroFilter, _OneEuroFilter, _OneEuroFilter]:
+        return tuple(
+            _OneEuroFilter(
+                min_cutoff_hz=self._filter_min_cutoff_hz(),
+                beta=3.0,
+                fallback_dt=1.0 / float(self.config.update_hz),
+            )
+            for _ in range(3)
+        )  # type: ignore[return-value]
+
+    def _smooth_position(self, tracker_id: int, target: Vec3, timestamp: float) -> Vec3:
+        """Apply a speed-adaptive 1€ filter to all three tracker coordinates."""
+        filters = self._position_filters.get(tracker_id)
+        if filters is None:
+            filters = self._make_position_filter()
+            self._position_filters[tracker_id] = filters
+        return Vec3(
+            filters[0].filter(target.x, timestamp),
+            filters[1].filter(target.y, timestamp),
+            filters[2].filter(target.z, timestamp),
+        )
+
+    def _stabilize_posture(self, posture: str, bed_supported: bool) -> str:
+        """Ignore one-frame posture flicker; bed back-lock remains immediate."""
+        if bed_supported:
+            self._stable_posture = "lying_back"
+            self._candidate_posture = None
+            self._candidate_posture_frames = 0
+            return "lying_back"
+
+        if self._stable_posture is None:
+            self._stable_posture = posture
+            return posture
+        if posture == self._stable_posture:
+            self._candidate_posture = None
+            self._candidate_posture_frames = 0
+            return self._stable_posture
+
+        if posture == self._candidate_posture:
+            self._candidate_posture_frames += 1
+        else:
+            self._candidate_posture = posture
+            self._candidate_posture_frames = 1
+
+        if self._candidate_posture_frames >= 2:
+            self._stable_posture = posture
+            self._candidate_posture = None
+            self._candidate_posture_frames = 0
+        return self._stable_posture
+
+    @staticmethod
+    def _invalid_pose(diagnostic: str) -> EstimatedPose:
+        zero_position = Vec3(0.0, 0.0, 0.0)
+        zero_rotation = Euler3(0.0, 0.0, 0.0)
+        return EstimatedPose(
+            posture="invalid",
+            confidence=0.0,
+            hip=TrackerPose(1, zero_position, zero_rotation),
+            left_foot=TrackerPose(3, zero_position, zero_rotation),
+            right_foot=TrackerPose(4, zero_position, zero_rotation),
+            side_roll_deg=0.0,
+            bed_supported=False,
+            valid=False,
+            diagnostic=diagnostic,
+        )
+
+
+def _estimate_body_heading(frame: TrackingFrame) -> float:
+    """Use a conservative controller-yaw blend to refine body heading.
+
+    Both controllers must be valid and broadly agree. Their circular mean is
+    blended 25% with HMD yaw so unusual grip angles cannot dominate the body
+    direction. Head yaw remains the primary side-roll signal outside the bed-locked mode.
+    """
+    hmd_yaw = wrap_degrees(frame.hmd.rotation.y)
+    controllers = (frame.left_controller, frame.right_controller)
+    if any(
+        controller is None
+        or not controller.valid
+        or not math.isfinite(controller.rotation.y)
+        for controller in controllers
+    ):
+        return hmd_yaw
+
+    left_yaw = wrap_degrees(frame.left_controller.rotation.y)
+    right_yaw = wrap_degrees(frame.right_controller.rotation.y)
+    controller_delta = wrap_degrees(right_yaw - left_yaw)
+    if abs(controller_delta) > 70.0:
+        return hmd_yaw
+
+    controller_heading = wrap_degrees(left_yaw + controller_delta / 2.0)
+    heading_delta = wrap_degrees(controller_heading - hmd_yaw)
+    return wrap_degrees(hmd_yaw + heading_delta * 0.25)

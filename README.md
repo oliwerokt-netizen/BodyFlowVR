@@ -1,0 +1,166 @@
+# BodyFlow VR
+
+**Trackerless body-pose estimation for VRChat · Windows 10/11 · Quest 2 PCVR**
+
+BodyFlow VR estimates hip and foot tracker poses from the headset and hand-controller poses already available through SteamVR. It is designed for Quest 2 connected to PCVR with SteamLink. It does not create physical trackers and does not require GoGo Loco; GoGo Loco can remain installed on your avatar for its animations.
+
+> **Accuracy note:** a headset and two controllers do not measure your legs, hips, or torso. BodyFlow VR infers those positions from headset/controller poses, body proportions, posture rules, bed geometry, and temporal filtering. Treat every inferred body position as an estimate, not sensor-grade full-body tracking. Outside the bed zone, head-turn-to-side-roll remains a configurable heuristic and cannot always distinguish rolling over from simply looking around. Inside the calibrated bed head-height zone, BodyFlow deliberately locks the avatar to lying on its back and ignores head pitch/yaw/roll for body posture.
+
+## Features in this first build
+
+- Dashboard with a live estimated-body preview and connection status.
+- Body height and body-proportion calibration. The starting height is **173.5 cm**.
+- Smart bed calibration with one-button placement at the pillow/head end, a live headset marker, the SteamVR Chaperone play-area outline, and a bed outline that can be moved, rotated, and resized. Unset dimensions start at 1.00 m × 2.00 m and remain editable.
+- Raised-bed back-lock corridor with independent mattress height and maximum headset height above the floor. While the headset is in the bed zone and below the configured entry limit, the avatar stays lying on its back regardless of head direction. A 20 cm edge allowance and an 18 cm height-release buffer prevent normal pillow/neck movement from dropping the lock. The default mattress height is **45 cm** and the default head-height limit is **60 cm**; for a 45 cm mattress and a pillow/headset position around 47 cm, try a 50 cm limit.
+- Standing, sitting, crouching, lying on the back, left-side, right-side, and prone simulator scenarios.
+- Configurable head-yaw-to-side-roll deadzone, sensitivity, and smoothing.
+- VRChat OSC preview and optional local output for hip and both feet (tracker IDs 1, 3, and 4).
+- Repeatable testing with no fixed session duration; calibration settings are saved as JSON.
+
+## Requirements
+
+- Windows 10 or Windows 11, 64-bit.
+- Python 3.11 or newer.
+- Meta Quest 2 connected to your PC with SteamLink.
+- Steam and SteamVR installed on the PC. SteamVR must be running for hardware tracking.
+- VRChat installed on the PC for live OSC output.
+
+The simulator can be used without a headset or SteamVR. The real SteamVR adapter is loaded only when the hardware tracking source starts.
+
+## Install and launch
+
+1. Install Python 3.11+ and make sure the Python launcher (`py`) or `python` command is available.
+2. Start Steam and SteamVR, then connect your Quest 2 to the PC using SteamLink.
+3. Extract the BodyFlow VR folder somewhere writable.
+4. Double-click `run_bodyflow.bat`. It creates `.venv` if needed, installs the dependencies from `requirements.txt`, and launches the app.
+
+You can also launch from PowerShell or Command Prompt:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+python main.py
+```
+
+Start in simulator mode, with OSC permanently restricted to dry-run preview:
+
+```powershell
+python main.py --demo
+```
+
+Run the GUI startup smoke check on a machine with PySide6 installed:
+
+```powershell
+$env:QT_QPA_PLATFORM = "offscreen"
+python main.py --demo --smoke-test
+```
+
+## Finding the settings
+
+The Dashboard now has three **Quick Setup** buttons: **Edit body profile**, **Calibrate bed**, and **Tune lying behavior**. The same sections are also available from the left-hand navigation. Dashboard is primarily the live preview and tracking control page; detailed measurements live in their dedicated setup pages.
+
+### 1. Connect the Quest 2 and SteamVR
+
+Open SteamVR and confirm that the headset and both controllers are tracked. Launch BodyFlow VR and press **Start tracking**. If the hardware source is unavailable, the dashboard displays a SteamVR status message; use **Switch to simulator** on the Testing page to continue exploring the app without a headset.
+
+### 2. Calibrate your body height
+
+Open **Calibration** and set your height. The profile starts at 173.5 cm because that is the metric height supplied for this setup. The separately supplied 5 ft 9 in value converts to about 175.3 cm, so adjust the setting if you prefer that value. You can also tune hip-from-head, leg-length, and stance-width ratios. Stand naturally and select **Capture standing height** to set a standing reference from the current HMD pose.
+
+### 3. Calibrate your bed
+
+Open **Bed setup** and calibrate the bed:
+
+- Start tracking and wait for the yellow headset marker and teal SteamVR play-area outline.
+- Lie on your pillow, face toward your feet, then press **Set bed here**. BodyFlow places the current headset position at the pillow/head edge and uses its current heading for the bed direction. Unset dimensions start at 1.00 m × 2.00 m.
+- Drag the bed body to move it, the purple **R** handle to rotate it, and its corner handles to resize it until it matches your real bed in the playspace.
+- Set **Mattress height from floor** to the floor-to-mattress-top distance (45 cm for the stated bed). Set **Head height limit from floor** to the maximum HMD height for initial entry into the bed movement zone. For a headset position around 47 cm, try 50 cm; 60 cm gives a larger vertical corridor.
+- Press **Apply bed measurements**, then **Save bed setup**.
+
+The head-height limit is measured from the SteamVR standing-space floor. On entry, the headset must be within the bed zone and at or below this limit. The bed zone includes a 20 cm movement allowance around the calibrated outline because the headset moves slightly as your head pivots on the pillow. Once engaged, the lock stays active until the headset rises more than 18 cm above the configured limit or leaves that expanded zone. While locked, head pitch, yaw, and roll cannot change the posture: the avatar remains `lying_back` and follows the saved bed heading. The SteamVR play-area overlay is read-only and optional; it does not change your room setup. The bed mode controls the virtual avatar only; it does not move your physical body.
+
+### 4. Tune lying behavior
+
+Open **Lying behavior** to tune head-turn-to-side-roll outside the bed zone. Capture a neutral heading and adjust the deadzone and sensitivity. Holding a turn progressively increases estimated side roll; brief movements are smoothed. This option is intentionally bypassed while the bed back-lock is active, so looking around on your pillow keeps the avatar on its back.
+
+### 5. Posture testing with the simulator
+
+Open **Testing**, switch to simulator mode if needed, and choose standing, sitting, crouching, lying-back, lying-left, lying-right, or prone. Run tests repeatedly for as long as needed. Review the body preview and **Preview OSC now** output before enabling live output.
+
+## Research-informed estimator and limitations
+
+The lying bed mode uses a calibrated kinematic layout: the hip distance from the head uses the configured hip-from-head ratio, and the feet extend by the configured leg-length ratio. Every emitted hip/foot position axis and body yaw/roll uses a timestamp-aware One Euro filter. It removes more low-speed jitter and raises its cutoff as movement speeds up. Angle filtering takes the shortest path across ±180°. Posture labels require a second consistent frame before changing, except that the bed back-lock takes effect immediately. The movement-smoothing control tunes the filter's low-speed cutoff (lower values are smoother; higher values are more responsive). This is based on the [1€ Filter research](https://dl.acm.org/doi/10.1145/2207676.2208639) and [reference implementation](https://github.com/casiez/oneeurofilter). These changes improve temporal stability, but do not turn untracked body parts into measured sensors.
+
+The current research note is in [`docs/research/vr-full-body-pose-estimation.md`](docs/research/vr-full-body-pose-estimation.md). It reviews AvatarPoser (ECCV 2022), HMD-Poser (CVPR 2024), EgoPoser (2025), EgoPoseVR (2026), and FlowAvatar (2026). The main finding is that learned temporal pose priors and kinematic constraints can improve sparse-input estimates, while lower-body IMUs or camera/depth observations add real evidence that an HMD-only setup cannot provide. VRChat also cautions that sending more tracker points can be worse when their absolute positions are inaccurate, so BodyFlow continues to send only hip and feet.
+
+For future higher accuracy, the most meaningful upgrades are optional lower-leg/pelvis IMUs, real SteamVR body trackers, or a supported camera/depth input. A neural model should only be added after verifying the model weights, body-model assets, license, Windows runtime, and measured performance on the target PC.
+
+## Enable VRChat OSC
+
+1. Launch VRChat on the same PC.
+2. Open VRChat's OSC settings and enable OSC.
+3. Return to BodyFlow VR. The default destination is `127.0.0.1:9000` (local PC only).
+4. Start hardware tracking and check the estimated positions in the dashboard and OSC preview.
+5. Only when the estimates look reasonable, check **Enable live OSC output**. Unchecking it or pressing **Stop** disables further output. Live output is off by default.
+6. In VRChat, complete its body-tracking calibration flow if the current avatar/instance requires it. Use a compatible avatar and verify the tracker mapping in VRChat.
+
+The first version sends only these three virtual trackers:
+
+| VRChat tracker ID | Estimated point |
+|---:|---|
+| 1 | Hip |
+| 3 | Left foot |
+| 4 | Right foot |
+
+Each position and rotation message contains three floats. OSC traffic is restricted to loopback; the app does not send tracking data to an external server. Simulator mode is always dry-run and cannot transmit live tracker data.
+
+## Profiles and files
+
+Calibration is saved locally as JSON:
+
+- Windows: `%USERPROFILE%\AppData\Local\BodyFlowVR\profile.json`
+- Other platforms (for development): `~/.config/bodyflow-vr/profile.json`
+
+Only calibration settings are stored. Body-motion history is not persisted. A missing, malformed, or invalid profile loads the safe defaults (173.5 cm body height, 45 cm bed height, OSC disabled).
+
+## Build a Windows folder package
+
+On Windows, run:
+
+```bat
+build_windows.bat
+```
+
+The script installs the project and PyInstaller build dependencies into `.venv`, then creates a folder build under `dist\BodyFlowVR`. Keep the SteamVR runtime installed on the target PC; packaging the Python application does not replace SteamVR.
+
+## Troubleshooting
+
+**SteamVR is unavailable**
+
+Start SteamVR before BodyFlow VR, ensure SteamLink has connected the Quest 2 to the PC, and check that SteamVR shows a valid HMD pose. The simulator remains available when the runtime is not installed or running.
+
+**The body is estimated as sitting on the bed**
+
+Confirm that bed width and length are set, the bed outline is calibrated and positioned over the correct playspace area, and the mattress height is measured from the floor to its top surface. Verify that the HMD orientation is clearly lying rather than upright. Re-capture the bed center and heading if the playspace moved.
+
+**The avatar does not follow the trackers**
+
+Confirm that VRChat OSC is enabled, the local receiver is using port 9000, live output is checked, and BodyFlow VR shows a valid HMD pose. Ensure the avatar/VRChat body-tracking calibration is compatible with the tracker points being sent.
+
+**The estimated legs are inaccurate**
+
+That is an inherent limitation of headset/controller-only estimation. Recalibrate height and bed geometry, adjust body proportions and smoothing, and use the simulator to understand each posture rule. More accurate independently measured legs require additional sensors or a camera-assisted approach, neither of which is included in this first build.
+
+## Development and verification
+
+Run the tests and compile check with:
+
+```powershell
+python -m pip install -e ".[dev]"
+python -m pytest -q
+python -m compileall -q bodyflow main.py
+```
+
+The tests exercise the estimator, raised-bed behavior, profile validation, simulator, OpenVR matrix conversion, OSC safety gates, and tracking pipeline without requiring VR hardware. The GUI smoke test requires the PySide6 dependencies listed in `requirements.txt`.

@@ -1,0 +1,20 @@
+BodyFlow VR UI hotfix
+====================
+
+Fixes:
+- Cards now keep their original outer title/subtitle layout and place controls in a child content container.
+- Calibration, Bed setup, Lying behavior, Dashboard preview and Testing controls can now be laid out correctly.
+- Dashboard has Quick Setup buttons for Edit body profile, Calibrate bed and Tune lying behavior.
+
+Update:
+1. Close BodyFlow VR.
+2. Extract this ZIP over your existing BodyFlow VR folder (overwrite changed files).
+3. Keep your existing .venv folder; it does not need to be recreated.
+4. Run run_bodyflow.bat again.
+
+Your saved profile remains under %LOCALAPPDATA%\BodyFlowVR\profile.json and is not included in this archive.
+
+Verification in the build environment:
+- 81 tests passed.
+- 1 Qt window visibility test skipped because PySide6 is not installed in the build environment.
+- Python compile check passed.

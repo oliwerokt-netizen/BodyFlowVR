@@ -1,0 +1,137 @@
+import time
+
+from bodyflow.estimator import PoseEstimator
+from bodyflow.models import AppConfig, Euler3, TrackingFrame, Transform, Vec3
+from bodyflow.pipeline import TrackingPipeline
+from bodyflow.simulator import SimulatorPoseSource
+
+
+class FakeSource:
+    def __init__(self, frame):
+        self.frame = frame
+        self.started = False
+        self.stopped = False
+        self.read_count = 0
+
+    def start(self):
+        self.started = True
+
+    def read_frame(self):
+        self.read_count += 1
+        return self.frame
+
+    def stop(self):
+        self.stopped = True
+
+
+class FakeSender:
+    def __init__(self):
+        self.calls = []
+        self.closed = False
+
+    def send_pose(self, pose, enabled):
+        self.calls.append((pose, enabled))
+        return [("preview", [])] if enabled and pose.valid else []
+
+    def close(self):
+        self.closed = True
+
+
+def valid_frame(timestamp=None, source="simulator"):
+    return TrackingFrame(
+        timestamp=time.monotonic() if timestamp is None else timestamp,
+        hmd=Transform(Vec3(0.0, 1.65, 0.0), Euler3(0.0, 0.0, 0.0)),
+        connected=True,
+        source=source,
+    )
+
+
+def invalid_frame():
+    return TrackingFrame(
+        timestamp=time.monotonic(),
+        hmd=Transform(Vec3(0.0, 0.0, 0.0), valid=False),
+        connected=False,
+        source="steamvr",
+    )
+
+
+def test_pipeline_process_once_emits_a_frame_and_estimated_pose():
+    source = FakeSource(valid_frame())
+    sender = FakeSender()
+    pipeline = TrackingPipeline(source, PoseEstimator(AppConfig()), sender)
+    observed = []
+    pipeline.frame_ready.connect(lambda frame, pose: observed.append((frame, pose)))
+
+    result = pipeline.process_once()
+
+    assert result.valid is True
+    assert len(observed) == 1
+    assert observed[0][1] == result
+    assert result.posture == "standing"
+
+
+def test_selecting_simulator_scenario_changes_estimated_posture():
+    source = SimulatorPoseSource("standing")
+    sender = FakeSender()
+    pipeline = TrackingPipeline(source, PoseEstimator(AppConfig()), sender)
+    source.start()
+
+    standing = pipeline.process_once()
+    pipeline.set_simulator_scenario("sitting")
+    sitting = pipeline.process_once()
+
+    assert standing.posture == "standing"
+    assert sitting.posture == "sitting"
+
+
+def test_invalid_frame_disables_outgoing_sends_even_when_live_is_enabled():
+    source = FakeSource(invalid_frame())
+    sender = FakeSender()
+    pipeline = TrackingPipeline(source, PoseEstimator(AppConfig()), sender)
+    pipeline.set_osc_enabled(True)
+
+    result = pipeline.process_once()
+
+    assert result.valid is False
+    assert sender.calls[-1][1] is False
+
+
+def test_live_output_is_disabled_until_explicitly_enabled():
+    source = FakeSource(valid_frame())
+    sender = FakeSender()
+    pipeline = TrackingPipeline(source, PoseEstimator(AppConfig()), sender)
+
+    pipeline.process_once()
+    pipeline.set_osc_enabled(True)
+    pipeline.process_once()
+    pipeline.set_osc_enabled(False)
+    pipeline.process_once()
+
+    assert [enabled for _, enabled in sender.calls] == [False, True, False]
+
+
+def test_stop_ends_polling_thread_and_stops_source():
+    source = FakeSource(valid_frame())
+    sender = FakeSender()
+    pipeline = TrackingPipeline(source, PoseEstimator(AppConfig()), sender, update_hz=120)
+
+    pipeline.start()
+    time.sleep(0.03)
+    pipeline.stop()
+
+    assert source.started is True
+    assert source.stopped is True
+    assert pipeline.is_running is False
+    assert source.read_count > 0
+
+
+def test_stale_steamvr_frame_is_invalidated_before_estimation_or_output():
+    source = FakeSource(valid_frame(timestamp=0.0, source="steamvr"))
+    sender = FakeSender()
+    pipeline = TrackingPipeline(source, PoseEstimator(AppConfig()), sender)
+    pipeline.set_osc_enabled(True)
+
+    result = pipeline.process_once()
+
+    assert result.valid is False
+    assert sender.calls[-1][1] is False

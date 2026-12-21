@@ -1,0 +1,3 @@
+PySide6>=6.6
+openvr>=1.26.701
+python-osc>=1.8.3
