@@ -102,3 +102,39 @@ def test_limb_ik_preserves_calibrated_arm_and_leg_lengths_when_reachable():
     assert _distance(joints["left_knee"], joints["left_ankle"]) == pytest.approx(
         height * config.body.shin_ratio, abs=1e-5
     )
+
+
+def test_un_calibrated_lying_keeps_torso_connected_and_support_plane_stable():
+    estimator = PoseEstimator(AppConfig())
+    frame = TrackingFrame(
+        timestamp=1.0,
+        hmd=Transform(Vec3(0.0, 0.60, 0.0), Euler3(90.0, 0.0, 0.0)),
+        left_controller=Transform(Vec3(-0.25, 0.70, 0.45)),
+        right_controller=Transform(Vec3(0.25, 0.70, 0.45)),
+        connected=True,
+        source="simulator",
+    )
+
+    first_pose = estimator.update(frame)
+    first = {joint.name: joint.position for joint in first_pose.skeleton}
+
+    assert first_pose.posture == "lying_back"
+    assert abs(first["head"].y - first["chest"].y) <= 0.12
+    assert abs(first["left_shoulder"].y - first["head"].y) <= 0.12
+    assert _distance(first["left_shoulder"], first["left_elbow"]) == pytest.approx(
+        estimator.config.height_m * estimator.config.body.upper_arm_ratio, abs=1e-5
+    )
+    assert _distance(first["left_elbow"], first["left_hand"]) == pytest.approx(
+        estimator.config.height_m * estimator.config.body.forearm_ratio, abs=1e-5
+    )
+
+    # Raising the headset slightly while staying in the same lying pose must
+    # not drag the inferred torso/support plane upward with it.
+    moved_frame = replace(
+        frame,
+        timestamp=1.02,
+        hmd=replace(frame.hmd, position=Vec3(0.0, 0.72, 0.0)),
+    )
+    second_pose = estimator.update(moved_frame)
+    second = {joint.name: joint.position for joint in second_pose.skeleton}
+    assert second["chest"].y == pytest.approx(first["chest"].y, abs=1e-6)
