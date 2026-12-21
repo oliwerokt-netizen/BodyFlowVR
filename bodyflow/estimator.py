@@ -320,9 +320,10 @@ class PoseEstimator:
             side_roll_deg=self._side_roll_deg,
             support_y_m=support_y_m,
         )
-        hip = self._smooth_position(1, hip, frame.timestamp)
-        left_foot = self._smooth_position(3, left_foot, frame.timestamp)
-        right_foot = self._smooth_position(4, right_foot, frame.timestamp)
+        if not output_is_lying:
+            hip = self._smooth_position(1, hip, frame.timestamp)
+            left_foot = self._smooth_position(3, left_foot, frame.timestamp)
+            right_foot = self._smooth_position(4, right_foot, frame.timestamp)
 
         # Keep the filtered roll through posture transitions so returning to
         # neutral or entering back-locked bed mode eases rather than snaps.
@@ -426,7 +427,11 @@ class PoseEstimator:
                 )
                 hand_rotation = rotation
                 source = "estimated"
-            target = self._smooth_position(key, target, frame.timestamp)
+            # In lying mode the HMD/controller poses are already runtime-
+            # filtered. Applying another independent filter to each limb target
+            # adds lag and can make the inferred rig disagree with its anchors.
+            if not lying:
+                target = self._smooth_position(key, target, frame.timestamp)
             elbow, hand = solve_two_bone_ik(
                 shoulder, target,
                 height * self.config.body.upper_arm_ratio,
