@@ -113,6 +113,10 @@ class OscSender:
                 )
             self._client = SimpleUDPClient(self.host, self.port)
 
+    def reset_head_reference(self) -> None:
+        """Send a fresh one-time head reference on the next enabled frame."""
+        self._head_reference_sent = False
+
     def send_pose(
         self,
         pose: EstimatedPose,
