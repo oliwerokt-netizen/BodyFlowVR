@@ -7,7 +7,7 @@ import math
 import re
 from typing import Any
 
-from .models import EstimatedPose, TrackerPose
+from .models import EstimatedPose, TrackerPose, Transform
 
 try:
     from pythonosc.udp_client import SimpleUDPClient
@@ -16,9 +16,11 @@ except ImportError:  # Keep estimator/simulator mode usable without optional set
 
 
 def build_tracker_messages(
-    pose: EstimatedPose, mode: str = "safe"
+    pose: EstimatedPose,
+    mode: str = "safe",
+    head: Transform | None = None,
 ) -> list[tuple[str, list[float]]]:
-    """Build hip + feet messages only while upright standing is active."""
+    """Build standing hip/feet messages and optional VRChat head-space alignment."""
     if mode not in {"safe", "extended"}:
         raise ValueError("OSC tracker mode must be 'safe' or 'extended'.")
     if not pose.valid or pose.posture != "standing":
@@ -34,6 +36,17 @@ def build_tracker_messages(
     )
 
     messages: list[tuple[str, list[float]]] = []
+    if head is not None:
+        if not head.valid:
+            return []
+        head_position = (head.position.x, head.position.y, head.position.z)
+        head_yaw = (0.0, head.rotation.y, 0.0)
+        for suffix, values in (("position", head_position), ("rotation", head_yaw)):
+            payload = [float(value) for value in values]
+            if len(payload) != 3 or not all(math.isfinite(value) for value in payload):
+                return []
+            messages.append((f"/tracking/trackers/head/{suffix}", payload))
+
     for tracker_id, tracker in trackers:
         tracker_messages: list[tuple[str, list[float]]] = []
         for suffix, values in (
