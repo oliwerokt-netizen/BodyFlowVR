@@ -363,15 +363,11 @@ class PoseEstimator:
                 self._hip_transition_started_at = None
         hip = Vec3(filtered_hip.x, hip_y, filtered_hip.z)
 
-        # GoGo Loco owns the final lower-body laydown animation. While lying,
-        # do not estimate feet or emit fake leg targets; the legacy foot fields
-        # remain inert and mirror the hip for compatibility with the pose model.
-        if output_is_lying:
-            left_foot = hip
-            right_foot = hip
-        else:
-            left_foot = self._smooth_position(3, raw_left_foot, frame.timestamp)
-            right_foot = self._smooth_position(4, raw_right_foot, frame.timestamp)
+        # Keep the user's preferred hip + feet support while lying. Knees and
+        # intermediate leg joints remain omitted, so VRChat solves only from
+        # the two foot targets and the hip rather than fighting estimated knees.
+        left_foot = self._smooth_position(3, raw_left_foot, frame.timestamp)
+        right_foot = self._smooth_position(4, raw_right_foot, frame.timestamp)
 
         self._last_hip_position = hip
         self._last_update_timestamp = (
@@ -519,7 +515,14 @@ class PoseEstimator:
             joint("left_hand", left_hand, left_hand_conf, left_source, left_hand_rotation),
             joint("right_hand", right_hand, right_hand_conf, right_source, right_hand_rotation),
         ]
-        if not lying:
+        if lying:
+            # Hip and feet are the only lower-body anchors. Do not invent knees,
+            # ankles or hip-side joints; keep the two supported foot landmarks.
+            skeleton_parts.extend((
+                joint("left_foot", left_foot, 0.52),
+                joint("right_foot", right_foot, 0.52),
+            ))
+        else:
             skeleton_parts.extend((
                 joint("left_hip", left_hip, 0.58),
                 joint("right_hip", right_hip, 0.58),
@@ -534,10 +537,13 @@ class PoseEstimator:
             ))
         skeleton = tuple(skeleton_parts)
         if lying:
-            # Preserve avatar heading, but do not send inferred roll to fight
-            # GoGo Loco's authored lower-body animation.
+            # Preserve avatar heading and side support from the two feet.
             tracker_rotation = Euler3(0.0, heading_deg, 0.0)
-            trackers = (TrackerPose(1, hip, tracker_rotation),)
+            trackers = (
+                TrackerPose(1, hip, tracker_rotation),
+                TrackerPose(3, left_foot, tracker_rotation),
+                TrackerPose(4, right_foot, tracker_rotation),
+            )
         else:
             trackers = (
                 TrackerPose(1, hip, rotation), TrackerPose(2, chest, rotation),
@@ -558,21 +564,52 @@ class PoseEstimator:
     ) -> tuple[Vec3, Vec3, Vec3]:
         head = frame.hmd.position
         height = self.config.height_m
+        stance_width = height * self.config.body.stance_width_ratio
+
         if posture.startswith("lying_") or posture == "prone":
             support_y = support_y_m
             angle = math.radians(heading_deg)
             forward_x, forward_z = math.sin(angle), math.cos(angle)
-            # Use only the torso proportion for the hip. The avatar animation
-            # supplies the lower-body laydown, so BodyFlow makes no leg targets.
+            across_x, across_z = math.cos(angle), -math.sin(angle)
             hip_distance = height * self.config.body.hip_from_head_ratio
             hip = Vec3(
                 head.x + forward_x * hip_distance,
                 support_y + 0.14,
                 head.z + forward_z * hip_distance,
             )
-            return hip, hip, hip
 
-        stance_width = height * self.config.body.stance_width_ratio
+            # Clamp foot reach to the calibrated thigh + shin length after
+            # accounting for stance half-width and the hip-to-foot height gap.
+            # This keeps only hip/feet targets without exceeding plausible leg reach.
+            max_leg_reach = height * (
+                self.config.body.thigh_ratio + self.config.body.shin_ratio
+            )
+            hip_side_offset = stance_width * 0.25
+            vertical_leg_offset = 0.07
+            max_forward_reach = math.sqrt(max(
+                0.0,
+                max_leg_reach * max_leg_reach
+                - hip_side_offset * hip_side_offset
+                - vertical_leg_offset * vertical_leg_offset,
+            ))
+            forward_leg_reach = min(
+                height * self.config.body.leg_length_ratio,
+                max_forward_reach,
+            )
+            foot_distance = hip_distance + forward_leg_reach
+            foot_center_x = head.x + forward_x * foot_distance
+            foot_center_z = head.z + forward_z * foot_distance
+            left = Vec3(
+                foot_center_x - across_x * stance_width / 2.0,
+                support_y + 0.07,
+                foot_center_z - across_z * stance_width / 2.0,
+            )
+            right = Vec3(
+                foot_center_x + across_x * stance_width / 2.0,
+                support_y + 0.07,
+                foot_center_z + across_z * stance_width / 2.0,
+            )
+            return hip, left, right
 
         if posture == "standing":
             hip_y = max(0.0, head.y - height * self.config.body.hip_from_head_ratio)
