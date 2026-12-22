@@ -27,11 +27,18 @@ class FakeSource:
 class FakeSender:
     def __init__(self):
         self.calls = []
+        self.parameter_calls = []
         self.closed = False
 
     def send_pose(self, pose, enabled):
         self.calls.append((pose, enabled))
         return [("preview", [])] if enabled and pose.valid else []
+
+    def send_avatar_parameter(self, name, value, enabled):
+        if enabled:
+            self.parameter_calls.append((name, value))
+            return (f"/avatar/parameters/{name}", value)
+        return None
 
     def close(self):
         self.closed = True
@@ -53,6 +60,71 @@ def invalid_frame():
         connected=False,
         source="steamvr",
     )
+
+
+
+class SequenceSource:
+    def __init__(self, frames):
+        self.frames = list(frames)
+        self.last = self.frames[-1]
+
+    def start(self):
+        pass
+
+    def read_frame(self):
+        return self.frames.pop(0) if self.frames else self.last
+
+    def stop(self):
+        pass
+
+
+def posture_frame(timestamp, lying=False):
+    return TrackingFrame(
+        timestamp=timestamp,
+        hmd=Transform(
+            Vec3(0.0, 0.60 if lying else 1.65, 0.0),
+            Euler3(90.0 if lying else 0.0, 0.0, 0.0),
+        ),
+        connected=True,
+        source="simulator",
+    )
+
+
+def test_gogo_loco_auto_laydown_pulses_on_entry_and_exits_when_standing():
+    frames = [
+        posture_frame(10.00, lying=False),
+        posture_frame(10.05, lying=True),
+        posture_frame(10.30, lying=True),
+        posture_frame(10.35, lying=False),
+        posture_frame(10.60, lying=False),
+    ]
+    source = SequenceSource(frames)
+    sender = FakeSender()
+    config = AppConfig(gogo_loco_auto_laydown=True, gogo_loco_laydown_value=237)
+    pipeline = TrackingPipeline(source, PoseEstimator(config), sender)
+    pipeline.set_osc_enabled(True)
+
+    for _ in frames:
+        pipeline.process_once()
+
+    assert sender.parameter_calls == [
+        ("VRCEmote", 237),
+        ("VRCEmote", 0),
+        ("VRCEmote", 255),
+        ("VRCEmote", 0),
+    ]
+
+
+def test_gogo_loco_auto_action_is_opt_in_and_requires_live_osc():
+    source = SequenceSource([posture_frame(10.0, lying=True)])
+    sender = FakeSender()
+    config = AppConfig(gogo_loco_auto_laydown=True)
+    pipeline = TrackingPipeline(source, PoseEstimator(config), sender)
+
+    pipeline.process_once()
+
+    assert sender.parameter_calls == []
+
 
 
 def test_pipeline_process_once_emits_a_frame_and_estimated_pose():
