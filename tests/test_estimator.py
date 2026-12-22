@@ -78,6 +78,39 @@ def test_upright_sitting_outside_bed_is_not_bed_supported(bed_config):
     assert bed_supported is False
 
 
+def test_intermediate_lower_height_is_classified_as_crouching(bed_config):
+    posture, _, bed_supported, _ = classify_posture(
+        frame(x=3.0, y=1.10), bed_config, standing_hmd_height_m=1.65
+    )
+
+    assert posture == "crouching"
+    assert bed_supported is False
+
+
+def test_hmd_below_sitting_height_selects_laydown_even_when_head_is_upright(bed_config):
+    posture, confidence, bed_supported, diagnostic = classify_posture(
+        frame(x=3.0, y=0.75, pitch=0.0), bed_config, standing_hmd_height_m=1.65
+    )
+
+    assert posture == "lying_back"
+    assert confidence >= 0.5
+    assert bed_supported is False
+    assert "below the sitting" in diagnostic.lower()
+
+
+def test_laydown_requires_a_sustained_low_hmd_position(bed_config):
+    estimator = PoseEstimator(bed_config)
+    standing = estimator.update(frame(x=3.0, y=1.65, timestamp=1.0))
+    first_low = estimator.update(frame(x=3.0, y=0.75, timestamp=1.03))
+    still_low = estimator.update(frame(x=3.0, y=0.75, timestamp=1.20))
+    confirmed_low = estimator.update(frame(x=3.0, y=0.75, timestamp=1.50))
+
+    assert standing.posture == "standing"
+    assert first_low.posture == "standing"
+    assert still_low.posture == "standing"
+    assert confirmed_low.posture == "lying_back"
+
+
 def test_clear_upright_reference_is_classified_as_standing(bed_config):
     standing = frame(y=1.65, pitch=0.0)
 
@@ -164,10 +197,18 @@ def test_lying_body_heading_stays_at_neutral_heading_not_head_yaw(bed_config):
 
 def test_standing_to_lying_transition_smooths_hip_position(bed_config):
     estimator = PoseEstimator(bed_config)
-    standing = estimator.update(frame(y=1.65, timestamp=1.0))
-    first_lying = estimator.update(frame(y=0.60, pitch=90.0, timestamp=1.03))
-    mid_lying = estimator.update(frame(y=0.60, pitch=90.0, timestamp=1.18))
-    settled_lying = estimator.update(frame(y=0.60, pitch=90.0, timestamp=1.50))
+    # Simulator frames are explicit test selections, so they bypass the live
+    # low-height dwell and isolate the hip-position easing behavior.
+    standing = estimator.update(replace(frame(y=1.65, timestamp=1.0), source="simulator"))
+    first_lying = estimator.update(
+        replace(frame(y=0.60, pitch=90.0, timestamp=1.03), source="simulator")
+    )
+    mid_lying = estimator.update(
+        replace(frame(y=0.60, pitch=90.0, timestamp=1.18), source="simulator")
+    )
+    settled_lying = estimator.update(
+        replace(frame(y=0.60, pitch=90.0, timestamp=1.50), source="simulator")
+    )
 
     assert first_lying.posture == mid_lying.posture == settled_lying.posture == "lying_back"
     assert standing.hip.position.y > first_lying.hip.position.y
