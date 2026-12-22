@@ -35,20 +35,15 @@ def build_tracker_messages(
     messages: list[tuple[str, list[float]]] = []
     for tracker_id, tracker in trackers:
         tracker_messages: list[tuple[str, list[float]]] = []
-        valid_tracker = True
         for suffix, values in (
             ("position", (tracker.position.x, tracker.position.y, tracker.position.z)),
             ("rotation", (tracker.rotation.x, tracker.rotation.y, tracker.rotation.z)),
         ):
             payload = [float(value) for value in values]
             if len(payload) != 3 or not all(math.isfinite(value) for value in payload):
-                if mode == "safe":
-                    return []
-                valid_tracker = False
-                break
+                return []
             tracker_messages.append((f"/tracking/trackers/{tracker_id}/{suffix}", payload))
-        if valid_tracker:
-            messages.extend(tracker_messages)
+        messages.extend(tracker_messages)
     return messages
 
 
