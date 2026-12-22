@@ -209,7 +209,7 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.stop_button)
         controls.addSpacing(18)
         controls.addWidget(self.osc_checkbox)
-        tracker_output_note = QLabel("HMD alignment + hip/feet stream while standing; paused for crouch / sit / lie")
+        tracker_output_note = QLabel("Hip + feet keep updating in every posture; HMD space alignment is sent once")
         tracker_output_note.setObjectName("MutedLabel")
         controls.addWidget(tracker_output_note)
         controls.addStretch(1)
@@ -222,9 +222,9 @@ class MainWindow(QMainWindow):
         self.gogo_loco_checkbox = QCheckBox("Auto GoGo Loco posture control")
         self.gogo_loco_checkbox.setToolTip(
             "Sitting selects the GoGo Loco chair pose (VRCEmote 253). "
-            "Crouching is handled by GoGo Loco's built-in Upright locomotion. "
             "Going below the sitting height band selects your Laydown+ pose. "
-            "Hip/feet trackers pause in crouch, sit and lie states."
+            "VRChat keeps OSC tracker inputs active after the first packet, so BodyFlow keeps hip/feet positions updating in every posture to prevent a frozen last pose. "
+            "Tracker IK may still interact with GoGo Loco animations."
         )
         self.gogo_loco_checkbox.toggled.connect(self._on_gogo_loco_options_changed)
         self.gogo_loco_pose_combo = QComboBox()
@@ -240,7 +240,7 @@ class MainWindow(QMainWindow):
         gogo_row.addStretch(1)
         controls_layout.addLayout(gogo_row)
         gogo_hint = QLabel(
-            "Requires a compatible GoGo Loco avatar and live OSC. Sit uses Chair (253); crouch uses GoGo Loco's native Upright state; lying uses your selected Laydown+ pose after a short low-height hold."
+            "Requires a compatible GoGo Loco avatar and live OSC. Sit uses Chair (253); lying uses your selected Laydown+ pose after a short low-height hold. Tracker data stays live so VRChat does not hold stale positions, and may interact with these animations."
         )
         gogo_hint.setObjectName("MutedLabel")
         gogo_hint.setWordWrap(True)
