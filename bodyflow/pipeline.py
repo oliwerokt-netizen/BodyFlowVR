@@ -98,6 +98,8 @@ class TrackingPipeline(QObject):
         self._osc_enabled = False
         self._process_lock = threading.Lock()
         self._state_lock = threading.Lock()
+        self._gogo_loco_active: bool | None = None
+        self._gogo_button_release_at: float | None = None
         self.last_frame: TrackingFrame | None = None
         self.last_pose: EstimatedPose | None = None
         self.last_messages: list[tuple[str, list[float]]] = []
@@ -145,8 +147,8 @@ class TrackingPipeline(QObject):
             self._stop_event.wait(remaining)
 
     def stop(self) -> None:
-        """Stop polling and release the pose source; OSC immediately becomes disabled."""
-        self._osc_enabled = False
+        """Stop polling, release an active GoGo Loco pose, and stop the source."""
+        self.set_osc_enabled(False)
         self._stop_event.set()
         worker = self._worker
         if worker is not None:
@@ -186,6 +188,8 @@ class TrackingPipeline(QObject):
                 messages = []
                 self.status_changed.emit(f"OSC output error: {exc}")
 
+            self._update_gogo_loco(frame, pose)
+
             with self._state_lock:
                 self.last_frame = frame
                 self.last_pose = pose
@@ -204,9 +208,75 @@ class TrackingPipeline(QObject):
             return pose
 
     def set_osc_enabled(self, enabled: bool) -> None:
-        """Enable or disable live output; disabled is the initial state."""
-        self._osc_enabled = bool(enabled)
+        """Enable/disable OSC; leaving a GoGo Loco pose sends its exit button."""
+        with self._process_lock:
+            enabled = bool(enabled)
+            if not enabled and self._osc_enabled and self._gogo_loco_active:
+                now = time.monotonic()
+                self._send_gogo_button(255, now)
+                # Give VRChat time to observe the menu-style button pulse before
+                # releasing VRCEmote. This happens only when turning live OSC off.
+                if not getattr(self.sender, "dry_run", True):
+                    time.sleep(0.22)
+                    self._release_gogo_button(force=True)
+                self._gogo_loco_active = None
+            self._osc_enabled = enabled
         self.status_changed.emit("Live OSC enabled." if self._osc_enabled else "Live OSC disabled.")
+
+    def _send_gogo_button(self, value: int, timestamp: float) -> None:
+        """Pulse a GoGo Loco VRCEmote button and release it after 220 ms."""
+        release = self._gogo_button_release_at
+        if release is not None:
+            # Release a previous button press before selecting a new menu action.
+            self._release_gogo_button(force=True)
+        sender = getattr(self.sender, "send_avatar_parameter", None)
+        if not callable(sender):
+            self.status_changed.emit("GoGo Loco control is unavailable in this OSC sender.")
+            return
+        sender("VRCEmote", value, enabled=True)
+        self._gogo_button_release_at = timestamp + 0.22
+
+    def _release_gogo_button(self, *, force: bool = False, timestamp: float | None = None) -> None:
+        release_at = self._gogo_button_release_at
+        if release_at is None:
+            return
+        now = time.monotonic() if timestamp is None else timestamp
+        if not force and now < release_at:
+            return
+        sender = getattr(self.sender, "send_avatar_parameter", None)
+        if callable(sender):
+            sender("VRCEmote", 0, enabled=True)
+        self._gogo_button_release_at = None
+
+    def _update_gogo_loco(self, frame: TrackingFrame, pose: EstimatedPose) -> None:
+        """Drive the avatar's Laydown+ button only on stable posture transitions."""
+        timestamp = frame.timestamp if frame.timestamp > 0 else time.monotonic()
+        self._release_gogo_button(timestamp=timestamp)
+        config = self.estimator.config
+        enabled = (
+            self._osc_enabled
+            and pose.valid
+            and bool(getattr(config, "gogo_loco_auto_laydown", False))
+        )
+        if not enabled:
+            if self._gogo_loco_active:
+                self._send_gogo_button(255, timestamp)
+                self._gogo_loco_active = False
+            elif not self._osc_enabled or not getattr(config, "gogo_loco_auto_laydown", False):
+                self._gogo_loco_active = None
+            return
+
+        lying = pose.posture.startswith("lying_") or pose.posture == "prone"
+        if self._gogo_loco_active is None:
+            if lying:
+                self._send_gogo_button(int(config.gogo_loco_laydown_value), timestamp)
+            self._gogo_loco_active = lying
+        elif lying != self._gogo_loco_active:
+            self._send_gogo_button(
+                int(config.gogo_loco_laydown_value) if lying else 255,
+                timestamp,
+            )
+            self._gogo_loco_active = lying
 
     def set_simulator_scenario(self, name: str) -> None:
         """Change the active simulator scenario without restarting the source."""
