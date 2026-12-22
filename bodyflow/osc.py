@@ -20,12 +20,10 @@ def build_tracker_messages(
     mode: str = "safe",
     head: Transform | None = None,
 ) -> list[tuple[str, list[float]]]:
-    """Build standing hip/feet messages and optional VRChat head-space alignment."""
+    """Build live hip/feet messages and an optional one-time space reference."""
     if mode not in {"safe", "extended"}:
         raise ValueError("OSC tracker mode must be 'safe' or 'extended'.")
-    if not pose.valid or pose.posture != "standing":
-        # GoGo Loco owns crouching, sitting and lying animations. Continuing to
-        # stream estimated hip/feet points in these states fights those poses.
+    if not pose.valid:
         return []
     # The legacy "extended" mode is accepted for old profiles/API callers, but
     # it no longer emits chest, knee, ankle or elbow tracker points.
@@ -36,15 +34,13 @@ def build_tracker_messages(
     )
 
     messages: list[tuple[str, list[float]]] = []
-    if head is not None:
-        if not head.valid:
-            return []
+    if head is not None and head.valid:
         head_position = (head.position.x, head.position.y, head.position.z)
         head_yaw = (0.0, head.rotation.y, 0.0)
         for suffix, values in (("position", head_position), ("rotation", head_yaw)):
             payload = [float(value) for value in values]
             if len(payload) != 3 or not all(math.isfinite(value) for value in payload):
-                return []
+                continue
             messages.append((f"/tracking/trackers/head/{suffix}", payload))
 
     for tracker_id, tracker in trackers:
@@ -109,6 +105,7 @@ class OscSender:
         self.tracker_mode = tracker_mode
         self.dry_run = bool(dry_run)
         self._client: Any | None = None
+        self._head_reference_sent = False
         if not self.dry_run:
             if SimpleUDPClient is None:
                 raise RuntimeError(
@@ -124,10 +121,21 @@ class OscSender:
     ) -> list[tuple[str, list[float]]]:
         """Return preview messages or send them only after explicit enablement."""
         if not enabled:
+            self._head_reference_sent = False
             return []
-        messages = build_tracker_messages(pose, mode=self.tracker_mode, head=head)
+
+        # VRChat aligns the entire OSC tracking space to head/position with no
+        # interpolation. Sending that every frame continuously reanchors the
+        # source coordinate frame and can make body motion feel locked. Send
+        # the reference once per live session, then stream moving hip/feet.
+        reference = head if not self._head_reference_sent and head is not None and head.valid else None
+        messages = build_tracker_messages(
+            pose, mode=self.tracker_mode, head=reference
+        )
         if not messages:
             return []
+        if reference is not None:
+            self._head_reference_sent = True
         if self.dry_run:
             return messages
         if self._client is None:
