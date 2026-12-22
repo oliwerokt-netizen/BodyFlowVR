@@ -39,18 +39,14 @@ def test_tracker_message_builder_returns_exact_vrchat_paths_and_three_floats():
 
 
 @pytest.mark.parametrize("mode", ["safe", "extended"])
-def test_lying_tracker_modes_keep_only_hip_and_both_feet(mode):
-    pose = example_pose()
-    lying = replace(
-        pose,
-        posture="lying_back",
-        tracker_poses=(pose.hip, pose.left_foot, pose.right_foot),
-    )
+@pytest.mark.parametrize(
+    "posture",
+    ["crouching", "sitting", "lying_back", "lying_left", "lying_right", "prone"],
+)
+def test_tracker_output_is_paused_while_gogo_loco_controls_lower_postures(mode, posture):
+    pose = replace(example_pose(), posture=posture)
 
-    messages = osc_module.build_tracker_messages(lying, mode=mode)
-    sent_ids = {int(address.split("/")[3]) for address, _ in messages}
-
-    assert sent_ids == {1, 3, 4}
+    assert osc_module.build_tracker_messages(pose, mode=mode) == []
 
 
 def test_avatar_parameter_message_uses_vrchat_parameter_address():
