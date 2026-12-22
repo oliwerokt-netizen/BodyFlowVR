@@ -233,7 +233,11 @@ class TrackingPipeline(QObject):
         if not callable(sender):
             self.status_changed.emit("GoGo Loco control is unavailable in this OSC sender.")
             return
-        sender("VRCEmote", value, enabled=True)
+        try:
+            sender("VRCEmote", value, enabled=True)
+        except Exception as exc:
+            self.status_changed.emit(f"GoGo Loco OSC action failed: {exc}")
+            return
         self._gogo_button_release_at = timestamp + 0.22
 
     def _release_gogo_button(self, *, force: bool = False, timestamp: float | None = None) -> None:
@@ -245,7 +249,10 @@ class TrackingPipeline(QObject):
             return
         sender = getattr(self.sender, "send_avatar_parameter", None)
         if callable(sender):
-            sender("VRCEmote", 0, enabled=True)
+            try:
+                sender("VRCEmote", 0, enabled=True)
+            except Exception as exc:
+                self.status_changed.emit(f"GoGo Loco OSC release failed: {exc}")
         self._gogo_button_release_at = None
 
     def _update_gogo_loco(self, frame: TrackingFrame, pose: EstimatedPose) -> None:
