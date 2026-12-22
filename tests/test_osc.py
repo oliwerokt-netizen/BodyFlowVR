@@ -43,10 +43,12 @@ def test_tracker_message_builder_returns_exact_vrchat_paths_and_three_floats():
     "posture",
     ["crouching", "sitting", "lying_back", "lying_left", "lying_right", "prone"],
 )
-def test_tracker_output_is_paused_while_gogo_loco_controls_lower_postures(mode, posture):
+def test_tracker_output_remains_live_across_postures(mode, posture):
     pose = replace(example_pose(), posture=posture)
 
-    assert osc_module.build_tracker_messages(pose, mode=mode) == []
+    messages = osc_module.build_tracker_messages(pose, mode=mode)
+    assert len(messages) == 6
+    assert {address.split("/")[3] for address, _ in messages} == {"1", "3", "4"}
 
 
 def test_tracker_message_builder_includes_head_alignment_when_reference_is_supplied():
