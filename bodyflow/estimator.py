@@ -29,6 +29,13 @@ BED_HEIGHT_RELEASE_MARGIN_M = 0.18
 LYING_HEAD_CLEARANCE_RATIO = 0.085
 # The hip anchor eases vertically between upright and avatar-driven lying poses.
 LYING_TRANSITION_SECONDS = 0.40
+# A low HMD must remain below the sitting boundary before GoGo Loco laydown
+# is selected. This prevents a quick crouch/head dip from firing the pose.
+LYING_ENTRY_DELAY_SECONDS = 0.42
+# Height bands are ratios of the captured standing HMD height.
+STANDING_HEIGHT_RATIO = 0.78
+CROUCHING_HEIGHT_RATIO = 0.64
+SITTING_HEIGHT_RATIO = 0.50
 
 
 def _low_pass_alpha(cutoff_hz: float, dt: float) -> float:
@@ -164,12 +171,20 @@ def classify_posture(
         posture = "prone" if pitch <= -55.0 else "lying_back"
         return posture, 0.88, False, "Lying estimate supported by floor-level headset height."
 
+    height_ratio = position.y / reference_height
     upright = abs(pitch) < 35.0 and abs(roll) < 35.0
-    if upright and position.y >= reference_height * 0.78:
+    if upright and height_ratio >= STANDING_HEIGHT_RATIO:
         return "standing", 0.90, False, "Upright headset near standing reference height."
-    if position.y >= reference_height * 0.65:
-        return "crouching", 0.72, False, "Headset height is below standing reference."
-    return "sitting", 0.76, False, "Low upright headset position; body pose is estimated."
+    if height_ratio >= CROUCHING_HEIGHT_RATIO:
+        return "crouching", 0.76, False, "Headset is in the GoGo Loco crouch height band."
+    if height_ratio >= SITTING_HEIGHT_RATIO:
+        return "sitting", 0.80, False, "Headset is in the GoGo Loco sitting height band."
+    return (
+        "lying_back",
+        0.84,
+        False,
+        "Headset is below the sitting height band; GoGo Loco laydown will take over after a short hold.",
+    )
 
 
 class PoseEstimator:
@@ -186,6 +201,7 @@ class PoseEstimator:
         self._stable_posture: str | None = None
         self._candidate_posture: str | None = None
         self._candidate_posture_frames = 0
+        self._candidate_posture_since: float | None = None
         self._bed_lie_latched = False
         self._lying_support_y_m: float | None = None
         self._last_output_lying: bool | None = None
@@ -205,6 +221,7 @@ class PoseEstimator:
         self._stable_posture = None
         self._candidate_posture = None
         self._candidate_posture_frames = 0
+        self._candidate_posture_since: float | None = None
         self._bed_lie_latched = False
         self._lying_support_y_m = None
         self._last_output_lying = None
@@ -242,6 +259,7 @@ class PoseEstimator:
             self._stable_posture = None
             self._candidate_posture = None
             self._candidate_posture_frames = 0
+            self._candidate_posture_since = None
             self._lying_support_y_m = None
             self._last_output_lying = None
             self._last_hip_position = None
@@ -300,8 +318,9 @@ class PoseEstimator:
             self._stable_posture = posture
             self._candidate_posture = None
             self._candidate_posture_frames = 0
+            self._candidate_posture_since = None
         else:
-            posture = self._stabilize_posture(posture, bed_supported)
+            posture = self._stabilize_posture(posture, bed_supported, frame.timestamp)
 
         output_is_lying = posture.startswith("lying_") or posture == "prone"
         if self._last_output_lying is not None and output_is_lying != self._last_output_lying:
@@ -673,12 +692,15 @@ class PoseEstimator:
             filters[2].filter(target.z, timestamp),
         )
 
-    def _stabilize_posture(self, posture: str, bed_supported: bool) -> str:
-        """Ignore one-frame posture flicker; bed back-lock remains immediate."""
+    def _stabilize_posture(
+        self, posture: str, bed_supported: bool, timestamp: float
+    ) -> str:
+        """Debounce posture flicker and require a sustained low HMD before laydown."""
         if bed_supported:
             self._stable_posture = "lying_back"
             self._candidate_posture = None
             self._candidate_posture_frames = 0
+            self._candidate_posture_since = None
             return "lying_back"
 
         if self._stable_posture is None:
@@ -687,6 +709,7 @@ class PoseEstimator:
         if posture == self._stable_posture:
             self._candidate_posture = None
             self._candidate_posture_frames = 0
+            self._candidate_posture_since = None
             return self._stable_posture
 
         if posture == self._candidate_posture:
@@ -694,11 +717,27 @@ class PoseEstimator:
         else:
             self._candidate_posture = posture
             self._candidate_posture_frames = 1
+            self._candidate_posture_since = timestamp if math.isfinite(timestamp) else None
+
+        is_lying_candidate = posture.startswith("lying_") or posture == "prone"
+        stable_is_lying = (
+            self._stable_posture.startswith("lying_") or self._stable_posture == "prone"
+        )
+        if is_lying_candidate and not stable_is_lying:
+            started_at = self._candidate_posture_since
+            elapsed = (
+                max(0.0, timestamp - started_at)
+                if started_at is not None and math.isfinite(timestamp) and timestamp >= started_at
+                else 0.0
+            )
+            if elapsed < LYING_ENTRY_DELAY_SECONDS:
+                return self._stable_posture
 
         if self._candidate_posture_frames >= 2:
             self._stable_posture = posture
             self._candidate_posture = None
             self._candidate_posture_frames = 0
+            self._candidate_posture_since = None
         return self._stable_posture
 
     @staticmethod
