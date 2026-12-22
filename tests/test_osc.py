@@ -1,4 +1,5 @@
 import math
+from dataclasses import replace
 
 import pytest
 
@@ -34,6 +35,66 @@ def test_tracker_message_builder_returns_exact_vrchat_paths_and_three_floats():
     for _, payload in messages:
         assert len(payload) == 3
         assert all(type(value) is float and math.isfinite(value) for value in payload)
+
+
+
+@pytest.mark.parametrize("mode", ["safe", "extended"])
+def test_lying_tracker_modes_keep_only_hip_and_both_feet(mode):
+    pose = example_pose()
+    lying = replace(
+        pose,
+        posture="lying_back",
+        tracker_poses=(pose.hip, pose.left_foot, pose.right_foot),
+    )
+
+    messages = osc_module.build_tracker_messages(lying, mode=mode)
+    sent_ids = {int(address.split("/")[3]) for address, _ in messages}
+
+    assert sent_ids == {1, 3, 4}
+
+
+def test_avatar_parameter_message_uses_vrchat_parameter_address():
+    sender = osc_module.OscSender()
+
+    assert sender.send_avatar_parameter("VRCEmote", 237, enabled=True) == (
+        "/avatar/parameters/VRCEmote", 237
+    )
+    assert sender.send_avatar_parameter("VRCEmote", 237, enabled=False) is None
+    sender.close()
+
+
+@pytest.mark.parametrize("name,value", [
+    ("../tracking", 1),
+    ("/avatar/change", 1),
+    ("", 1),
+    ("VRCEmote", float("nan")),
+    ("VRCEmote", 256),
+])
+def test_avatar_parameter_rejects_unsafe_names_or_values(name, value):
+    with pytest.raises(ValueError):
+        osc_module.build_avatar_parameter_message(name, value)
+
+
+def test_live_sender_transmits_avatar_parameter_only_when_enabled(monkeypatch):
+    sent = []
+
+    class FakeClient:
+        def __init__(self, host, port):
+            assert (host, port) == ("127.0.0.1", 9000)
+
+        def send_message(self, address, payload):
+            sent.append((address, payload))
+
+    monkeypatch.setattr(osc_module, "SimpleUDPClient", FakeClient)
+    sender = osc_module.OscSender(dry_run=False)
+
+    assert sender.send_avatar_parameter("VRCEmote", 237, enabled=False) is None
+    assert sent == []
+    assert sender.send_avatar_parameter("VRCEmote", 237, enabled=True) == (
+        "/avatar/parameters/VRCEmote", 237
+    )
+    assert sent == [("/avatar/parameters/VRCEmote", 237)]
+    sender.close()
 
 
 def test_invalid_tracker_mode_is_rejected():
