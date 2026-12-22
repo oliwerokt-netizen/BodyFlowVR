@@ -64,7 +64,7 @@ class MainWindow(QMainWindow):
             self.config.osc_host,
             self.config.osc_port,
             dry_run=self.demo,
-            tracker_mode=self.config.osc_tracker_mode,
+            tracker_mode="safe",
         )
         self.pipeline = TrackingPipeline(source, PoseEstimator(self.config), sender)
         self._relay = _UiRelay(self)
@@ -209,13 +209,9 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.stop_button)
         controls.addSpacing(18)
         controls.addWidget(self.osc_checkbox)
-        self.osc_mode_combo = QComboBox()
-        self.osc_mode_combo.addItem("Safe · hip + feet", "safe")
-        self.osc_mode_combo.addItem("Extended · 8 virtual points", "extended")
-        self.osc_mode_combo.setToolTip("Extended mode sends estimated chest, knees and elbows too. Check the preview before using it.")
-        self.osc_mode_combo.currentIndexChanged.connect(self._on_osc_tracker_mode_changed)
-        controls.addWidget(QLabel("Tracker output"))
-        controls.addWidget(self.osc_mode_combo)
+        tracker_output_note = QLabel("Tracker output: hip + left/right feet only")
+        tracker_output_note.setObjectName("MutedLabel")
+        controls.addWidget(tracker_output_note)
         controls.addStretch(1)
         self.osc_state = QLabel("OSC OFF · 127.0.0.1:9000")
         self.osc_state.setObjectName("MutedLabel")
@@ -526,9 +522,8 @@ class MainWindow(QMainWindow):
         self.deadzone_input.setValue(config.side_roll_deadzone_deg)
         self.sensitivity_input.setValue(config.side_roll_sensitivity)
         self.smoothing_input.setValue(config.smoothing)
-        mode_index = self.osc_mode_combo.findData(config.osc_tracker_mode)
-        self.osc_mode_combo.setCurrentIndex(max(0, mode_index))
-        self.pipeline.sender.tracker_mode = config.osc_tracker_mode
+        # Migrate any older profile to the fixed hip + feet output.
+        self.pipeline.sender.tracker_mode = "safe"
         self.gogo_loco_checkbox.setChecked(config.gogo_loco_auto_laydown)
         gogo_index = self.gogo_loco_pose_combo.findData(config.gogo_loco_laydown_value)
         self.gogo_loco_pose_combo.setCurrentIndex(max(0, gogo_index))
@@ -573,7 +568,7 @@ class MainWindow(QMainWindow):
             side_roll_deadzone_deg=self.deadzone_input.value(),
             side_roll_sensitivity=self.sensitivity_input.value(),
             osc_enabled=False,
-            osc_tracker_mode=str(self.osc_mode_combo.currentData() or "safe"),
+            osc_tracker_mode="safe",
             gogo_loco_auto_laydown=self.gogo_loco_checkbox.isChecked(),
             gogo_loco_laydown_value=int(self.gogo_loco_pose_combo.currentData() or 237),
         )
@@ -586,7 +581,7 @@ class MainWindow(QMainWindow):
             self._on_status_changed(f"Could not save profile: {exc}")
             return
         self.config = config
-        self.pipeline.sender.tracker_mode = config.osc_tracker_mode
+        self.pipeline.sender.tracker_mode = "safe"
         self.pipeline.estimator = PoseEstimator(config)
         self.bed_map.set_bed(config.bed)
         self._on_status_changed(f"Profile saved · {self.profile_path}")
@@ -693,12 +688,6 @@ class MainWindow(QMainWindow):
         self.osc_checkbox.setChecked(False)
         self.pipeline.stop()
 
-    def _on_osc_tracker_mode_changed(self, index: int) -> None:
-        mode = str(self.osc_mode_combo.currentData() or "safe")
-        self.pipeline.sender.tracker_mode = mode
-        self.config = replace(self.config, osc_tracker_mode=mode)
-        self._on_status_changed(f"OSC output mode: {mode}")
-
     def _on_scenario_changed(self, scenario: str) -> None:
         if isinstance(self.pipeline.source, SimulatorPoseSource):
             try:
@@ -709,7 +698,7 @@ class MainWindow(QMainWindow):
     def _switch_to_simulator(self) -> None:
         self.pipeline.stop()
         self.pipeline.sender.close()
-        self.pipeline.sender = OscSender(self.config.osc_host, self.config.osc_port, dry_run=True, tracker_mode=self.config.osc_tracker_mode)
+        self.pipeline.sender = OscSender(self.config.osc_host, self.config.osc_port, dry_run=True, tracker_mode="safe")
         self.pipeline.source = SimulatorPoseSource(self.scenario_combo.currentText())
         self.pipeline.estimator = PoseEstimator(self._settings_from_controls())
         self.demo = True
@@ -723,7 +712,7 @@ class MainWindow(QMainWindow):
             self._on_status_changed("Run a posture test before previewing OSC.")
             return
         # Preview is always local; it must never bypass the live-output checkbox.
-        messages = build_tracker_messages(pose, mode=self.pipeline.sender.tracker_mode)
+        messages = build_tracker_messages(pose)
         self.message_label.setText("\n".join(f"{address}  {payload}" for address, payload in messages) or "No valid tracker messages for this pose.")
 
     def _on_frame_ready(self, frame, pose) -> None:
