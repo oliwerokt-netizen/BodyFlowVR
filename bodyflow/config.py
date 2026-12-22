@@ -39,6 +39,14 @@ def validate_config(config: AppConfig) -> list[str]:
             errors.append(f"Body {name} ratio must be between {lower} and {upper}.")
     if config.osc_tracker_mode not in {"safe", "extended"}:
         errors.append("OSC tracker mode must be 'safe' or 'extended'.")
+    if not isinstance(config.gogo_loco_auto_laydown, bool):
+        errors.append("GoGo Loco auto laydown must be enabled or disabled.")
+    if (
+        isinstance(config.gogo_loco_laydown_value, bool)
+        or not isinstance(config.gogo_loco_laydown_value, int)
+        or config.gogo_loco_laydown_value not in {235, 237}
+    ):
+        errors.append("GoGo Loco laydown preset must be 235 (side legs forward) or 237 (long relax).")
 
     bed = config.bed
     if not _finite_between(bed.height_m, 0.0, 1.5):
