@@ -2,7 +2,7 @@
 
 **Trackerless body-pose estimation for VRChat · Windows 10/11 · Quest 2 PCVR**
 
-BodyFlow VR builds a connected virtual skeleton from the headset and hand-controller poses available through SteamVR. In standing, sitting and crouching, it estimates the pelvis, chest, arms and legs with calibrated proportions, temporal filtering and constrained inverse kinematics. In lying poses, it stops estimating the lower body and sends only a smoothly lowered hip anchor; GoGo Loco on your avatar supplies the final Laydown animation. It is designed for Quest 2 connected to PCVR with SteamLink and does not create physical trackers, require cameras or use IR sensors.
+BodyFlow VR builds a connected virtual skeleton from the headset and hand-controller poses available through SteamVR. In standing, sitting and crouching, it estimates the pelvis, chest, arms and legs with calibrated proportions, temporal filtering and constrained inverse kinematics. In lying poses, it estimates only the hip and two feet, omits knees and intermediate leg joints, and can optionally trigger a GoGo Loco Laydown+ pose through VRChat OSC. It is designed for Quest 2 connected to PCVR with SteamLink and does not create physical trackers, require cameras or use IR sensors.
 
 > **Accuracy note:** a headset and two controllers do not measure your legs, hips, or torso. BodyFlow VR infers those positions from headset/controller poses, body proportions, posture rules, bed geometry, and temporal filtering. Treat every inferred body position as an estimate, not sensor-grade full-body tracking. Outside the bed zone, head-turn-to-side-roll remains a configurable heuristic and cannot always distinguish rolling over from simply looking around. Inside the calibrated bed head-height zone, BodyFlow deliberately locks the avatar to lying on its back and ignores head pitch/yaw/roll for body posture.
 
@@ -15,9 +15,9 @@ BodyFlow VR builds a connected virtual skeleton from the headset and hand-contro
 - Standing, sitting, crouching, lying on the back, left-side, right-side, and prone simulator scenarios.
 - Configurable head-yaw-to-side-roll deadzone, sensitivity, and smoothing.
 - 72 Hz default pose-processing loop with lightweight deterministic inverse kinematics; actual timing follows SteamVR sample availability and PC scheduling.
-- Live connected virtual-skeleton preview with HMD/controller inputs distinguished from inferred joints; lower-body estimates are intentionally hidden during lying poses.
-- VRChat OSC preview with safe hip-and-feet output (IDs 1, 3, 4) while upright and hip-only output while lying; opt-in extended output (IDs 1–8) is automatically reduced to hip-only while lying.
-- GoGo Loco lying handoff: no invented lying knees, ankles or feet; the hip anchor eases vertically over 0.4 seconds and the avatar animation handles the final laydown.
+- Live connected virtual-skeleton preview with HMD/controller inputs distinguished from inferred joints; lying preview shows the hip and both feet without invented knees or intermediate joints.
+- VRChat OSC preview with hip-and-feet output (IDs 1, 3, 4) while upright and lying; opt-in extended output (IDs 1–8) is automatically reduced to hip + feet while lying.
+- Optional GoGo Loco automation: select a Laydown+ preset and let BodyFlow press it when lying is detected, then return to the menu when you stand up. This is disabled by default and requires live OSC.
 - Repeatable testing with no fixed session duration; calibration settings are saved as JSON.
 
 ## Requirements
@@ -94,9 +94,9 @@ Open **Testing**, switch to simulator mode if needed, and choose standing, sitti
 
 ## Research-informed estimator and limitations
 
-The lying bed mode keeps the hip at the configured torso proportion from the HMD and uses the calibrated bed/support plane for its vertical anchor. On entry or exit, the hip height eases over 0.4 seconds with a smoothstep curve while its horizontal coordinates follow the live HMD-derived target. BodyFlow does not estimate lying leg length or create lying knee/ankle/foot joints; GoGo Loco owns that animated pose. Upright hip/foot position axes and body yaw/roll use a timestamp-aware One Euro filter. It removes more low-speed jitter and raises its cutoff as movement speeds up. Angle filtering takes the shortest path across ±180°. Posture labels require a second consistent frame before changing, except that the bed back-lock takes effect immediately. The movement-smoothing control tunes the filter's low-speed cutoff (lower values are smoother; higher values are more responsive). This is based on the [1€ Filter research](https://dl.acm.org/doi/10.1145/2207676.2208639) and [reference implementation](https://github.com/casiez/oneeurofilter). These changes improve temporal stability, but do not turn untracked body parts into measured sensors.
+The lying bed mode keeps the hip at the configured torso proportion from the HMD and uses the calibrated bed/support plane for its vertical anchor. On entry or exit, the hip height eases over 0.4 seconds with a smoothstep curve while its horizontal coordinates follow the live HMD-derived target. Lying foot positions extend from the hip using the configured leg ratio, clamped to the available thigh + shin reach with lateral stance width and support-plane offset included. The lying skeleton omits knees, ankles and hip-side joints; only hip + feet are sent to VRChat. Upright hip/foot position axes and body yaw/roll use a timestamp-aware One Euro filter. It removes more low-speed jitter and raises its cutoff as movement speeds up. Angle filtering takes the shortest path across ±180°. Posture labels require a second consistent frame before changing, except that the bed back-lock takes effect immediately. The movement-smoothing control tunes the filter's low-speed cutoff (lower values are smoother; higher values are more responsive). This is based on the [1€ Filter research](https://dl.acm.org/doi/10.1145/2207676.2208639) and [reference implementation](https://github.com/casiez/oneeurofilter). These changes improve temporal stability, but do not turn untracked body parts into measured sensors.
 
-The current research note is in [`docs/research/vr-full-body-pose-estimation.md`](docs/research/vr-full-body-pose-estimation.md). It reviews AvatarPoser (ECCV 2022), HMD-Poser (CVPR 2024), EgoPoser (2025), EgoPoseVR (2026), and FlowAvatar (2026). The main finding is that learned temporal pose priors and kinematic constraints can improve sparse-input estimates, while lower-body IMUs or camera/depth observations add real evidence that an HMD-only setup cannot provide. VRChat also cautions that sending more tracker points can be worse when their absolute positions are inaccurate; BodyFlow therefore sends only the hip while lying and leaves the lower-body animation to GoGo Loco.
+The current research note is in [`docs/research/vr-full-body-pose-estimation.md`](docs/research/vr-full-body-pose-estimation.md). It reviews AvatarPoser (ECCV 2022), HMD-Poser (CVPR 2024), EgoPoser (2025), EgoPoseVR (2026), and FlowAvatar (2026). The main finding is that learned temporal pose priors and kinematic constraints can improve sparse-input estimates, while lower-body IMUs or camera/depth observations add real evidence that an HMD-only setup cannot provide. VRChat also cautions that sending more tracker points can be worse when their absolute positions are inaccurate; BodyFlow therefore sends only hip + feet while lying and leaves the unsensed knee motion to VRChat IK and GoGo Loco's avatar animation.
 
 For future higher accuracy, the most meaningful upgrades are optional lower-leg/pelvis IMUs, real SteamVR body trackers, or a supported camera/depth input. A neural model should only be added after verifying the model weights, body-model assets, license, Windows runtime, and measured performance on the target PC.
 
@@ -108,10 +108,13 @@ For future higher accuracy, the most meaningful upgrades are optional lower-leg/
 4. Start hardware tracking and check the estimated positions in the dashboard and OSC preview.
 5. Only when the estimates look reasonable, check **Enable live OSC output**. Unchecking it or pressing **Stop** disables further output. Live output is off by default.
 6. In VRChat, complete its body-tracking calibration flow if the current avatar/instance requires it. Use a compatible avatar and verify the tracker mapping in VRChat.
+7. Optional: check **Auto GoGo Loco Laydown** and choose **Long relax** or **Side legs forward**. With live OSC enabled, BodyFlow sends a short `/avatar/parameters/VRCEmote` button pulse when lying is detected and the GoGo Loco menu's exit value when you stand up. The option is off by default.
 
-Safe output sends hip and both feet while upright/sitting/crouching. Extended mode also emits estimated chest, knees and elbows while upright. **In every lying posture, both modes send only tracker ID 1 (hip).** This avoids sending invented feet or knees that could fight the avatar's GoGo Loco Laydown animation.
+Safe output sends hip and both feet while upright/sitting/crouching. Extended mode also emits estimated chest, knees and elbows while upright. **In every lying posture, both modes send only tracker IDs 1, 3 and 4 (hip + both feet).** BodyFlow does not send its inferred knees, chest or elbows while lying.
 
-To finish the pose, open your avatar's VRChat Action Menu and select GoGo Loco's **Laydown** option. BodyFlow cannot select avatar-specific Action Menu items automatically; you trigger the animation yourself.
+When **Auto GoGo Loco Laydown** is enabled, BodyFlow sends the GoGo Loco `VRCEmote` Int parameter through VRChat's `/avatar/parameters/VRCEmote` OSC route. The current public GoGo Loco Laydown+ menu contains two direct button presets: **Long relax (237)** and **Side legs forward (235)**. BodyFlow holds the selected button briefly, then releases it to zero; on leaving the lying posture it sends the Laydown+ menu's exit/back value (255), then releases it. The exact action depends on the avatar having a compatible GoGo Loco Laydown+ controller and parameter set. The control is off by default, and live OSC must be enabled.
+
+If the automatic option is off or your avatar uses a different GoGo Loco version/menu, select Laydown manually from its Action Menu. CrystalVR's public tutorial shows its OSC-based tracking setup; it does not document a separate Gogo-specific API. BodyFlow uses VRChat's documented avatar-parameter OSC route directly.
 
 The upright safe-mode tracker set is:
 
@@ -156,9 +159,9 @@ Confirm that bed width and length are set, the bed outline is calibrated and pos
 
 Confirm that VRChat OSC is enabled, the local receiver is using port 9000, live output is checked, and BodyFlow VR shows a valid HMD pose. Ensure the avatar/VRChat body-tracking calibration is compatible with the tracker points being sent.
 
-**The avatar still does not lie down**
+**GoGo Loco does not automatically enter Laydown**
 
-BodyFlow only sends a smoothly lowered hip anchor in lying mode. Open your avatar's Action Menu and select GoGo Loco **Laydown**; the avatar must have GoGo Loco configured and working. BodyFlow does not automatically operate avatar menus.
+Confirm VRChat OSC is enabled, **Enable live OSC output** is checked, and **Auto GoGo Loco Laydown** is enabled. The avatar must include a compatible GoGo Loco controller with the `VRCEmote` parameter and Laydown+ menu. Try the other preset, or select Laydown manually from the avatar Action Menu. Older or customized GoGo Loco versions may use different menu entries.
 
 **The estimated legs are inaccurate outside lying mode**
 
