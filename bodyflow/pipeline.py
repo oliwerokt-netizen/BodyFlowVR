@@ -71,7 +71,7 @@ if _QT_AVAILABLE:
 
 
 class TrackingPipeline(QObject):
-    """Continuously process source frames and send only explicitly enabled poses."""
+    """Continuously process source frames and send every valid pose when live OSC is enabled."""
 
     if _QT_AVAILABLE:
         frame_ready = QtSignal(object, object)
@@ -181,7 +181,7 @@ class TrackingPipeline(QObject):
 
             frame = self._invalidate_stale_steamvr_frame(frame)
             pose = self.estimator.update(frame)
-            enabled = self._osc_enabled and pose.valid and pose.posture == "standing"
+            enabled = self._osc_enabled and pose.valid
             try:
                 messages = self.sender.send_pose(pose, enabled=enabled, head=frame.hmd)
             except Exception as exc:
