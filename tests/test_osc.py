@@ -192,6 +192,32 @@ def test_live_sender_sends_all_messages_only_after_explicit_enable(monkeypatch):
     sender.close()
 
 
+def test_live_sender_transmits_head_alignment_with_tracker_messages(monkeypatch):
+    sent = []
+
+    class FakeClient:
+        def __init__(self, host, port):
+            assert (host, port) == ("127.0.0.1", 9000)
+
+        def send_message(self, address, payload):
+            sent.append((address, payload))
+
+    monkeypatch.setattr(osc_module, "SimpleUDPClient", FakeClient)
+    sender = osc_module.OscSender(dry_run=False)
+    head = Transform(
+        position=Vec3(0.0, 1.65, 0.0),
+        rotation=Euler3(0.0, 20.0, 0.0),
+    )
+
+    messages = sender.send_pose(example_pose(), enabled=True, head=head)
+
+    assert sent == messages
+    assert len(sent) == 8
+    assert sent[0] == ("/tracking/trackers/head/position", [0.0, 1.65, 0.0])
+    assert sent[1] == ("/tracking/trackers/head/rotation", [0.0, 20.0, 0.0])
+    sender.close()
+
+
 def test_invalid_pose_never_reaches_udp_even_when_enabled(monkeypatch):
     sent = []
 
