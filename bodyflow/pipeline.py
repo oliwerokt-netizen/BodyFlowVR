@@ -98,7 +98,7 @@ class TrackingPipeline(QObject):
         self._osc_enabled = False
         self._process_lock = threading.Lock()
         self._state_lock = threading.Lock()
-        self._gogo_loco_active: bool | None = None
+        self._gogo_loco_active: int | None = None
         self._gogo_button_release_at: float | None = None
         self.last_frame: TrackingFrame | None = None
         self.last_pose: EstimatedPose | None = None
@@ -181,7 +181,7 @@ class TrackingPipeline(QObject):
 
             frame = self._invalidate_stale_steamvr_frame(frame)
             pose = self.estimator.update(frame)
-            enabled = self._osc_enabled and pose.valid
+            enabled = self._osc_enabled and pose.valid and pose.posture == "standing"
             try:
                 messages = self.sender.send_pose(pose, enabled=enabled)
             except Exception as exc:
@@ -256,7 +256,7 @@ class TrackingPipeline(QObject):
         self._gogo_button_release_at = None
 
     def _update_gogo_loco(self, frame: TrackingFrame, pose: EstimatedPose) -> None:
-        """Drive the avatar's Laydown+ button only on stable posture transitions."""
+        """Select verified GoGo Loco sit/lay poses; native Upright handles crouching."""
         timestamp = frame.timestamp if frame.timestamp > 0 else time.monotonic()
         self._release_gogo_button(timestamp=timestamp)
         config = self.estimator.config
@@ -266,24 +266,34 @@ class TrackingPipeline(QObject):
             and bool(getattr(config, "gogo_loco_auto_laydown", False))
         )
         if not enabled:
-            if self._gogo_loco_active:
+            if self._gogo_loco_active not in (None, 0):
                 self._send_gogo_button(255, timestamp)
-                self._gogo_loco_active = False
+                self._gogo_loco_active = 0
             elif not self._osc_enabled or not getattr(config, "gogo_loco_auto_laydown", False):
                 self._gogo_loco_active = None
             return
 
-        lying = pose.posture.startswith("lying_") or pose.posture == "prone"
+        target_action: int | None = None
+        if pose.posture == "sitting":
+            # Current GoGo Loco GoMenuPoseChair exposes this direct VRCEmote button.
+            target_action = 253
+        elif pose.posture.startswith("lying_") or pose.posture == "prone":
+            target_action = int(config.gogo_loco_laydown_value)
+        # GoGo Loco's Base controller already responds to VRChat's built-in
+        # Upright parameter for crouching. Upright is read-only over OSC, so
+        # do not invent a fake Go/Crouch or Go/Float OSC command here.
+
         if self._gogo_loco_active is None:
-            if lying:
-                self._send_gogo_button(int(config.gogo_loco_laydown_value), timestamp)
-            self._gogo_loco_active = lying
-        elif lying != self._gogo_loco_active:
-            self._send_gogo_button(
-                int(config.gogo_loco_laydown_value) if lying else 255,
-                timestamp,
-            )
-            self._gogo_loco_active = lying
+            if target_action is not None:
+                self._send_gogo_button(target_action, timestamp)
+            self._gogo_loco_active = target_action or 0
+        elif target_action != self._gogo_loco_active:
+            if target_action is None:
+                if self._gogo_loco_active != 0:
+                    self._send_gogo_button(255, timestamp)
+            else:
+                self._send_gogo_button(target_action, timestamp)
+            self._gogo_loco_active = target_action or 0
 
     def set_simulator_scenario(self, name: str) -> None:
         """Change the active simulator scenario without restarting the source."""
