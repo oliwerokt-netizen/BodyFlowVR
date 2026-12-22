@@ -174,15 +174,25 @@ class BodyPreviewWidget(QWidget):
         painter.setPen(QColor("#66E0CF"))
         painter.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
         painter.drawText(18, 49, pose.posture.replace("_", " ").upper())
-        bones = (
-            ("head","neck"),("neck","chest"),("chest","pelvis"),
-            ("chest","left_shoulder"),("chest","right_shoulder"),
-            ("left_shoulder","left_elbow"),("left_elbow","left_hand"),
-            ("right_shoulder","right_elbow"),("right_elbow","right_hand"),
-            ("pelvis","left_hip"),("pelvis","right_hip"),
-            ("left_hip","left_knee"),("left_knee","left_ankle"),("left_ankle","left_foot"),("left_foot","left_toe"),
-            ("right_hip","right_knee"),("right_knee","right_ankle"),("right_ankle","right_foot"),("right_foot","right_toe"),
-        )
+        if lying:
+            # Lying mode intentionally has only hip + feet lower-body anchors.
+            bones = (
+                ("head", "neck"), ("neck", "chest"), ("chest", "pelvis"),
+                ("chest", "left_shoulder"), ("chest", "right_shoulder"),
+                ("left_shoulder", "left_elbow"), ("left_elbow", "left_hand"),
+                ("right_shoulder", "right_elbow"), ("right_elbow", "right_hand"),
+                ("pelvis", "left_foot"), ("pelvis", "right_foot"),
+            )
+        else:
+            bones = (
+                ("head","neck"),("neck","chest"),("chest","pelvis"),
+                ("chest","left_shoulder"),("chest","right_shoulder"),
+                ("left_shoulder","left_elbow"),("left_elbow","left_hand"),
+                ("right_shoulder","right_elbow"),("right_elbow","right_hand"),
+                ("pelvis","left_hip"),("pelvis","right_hip"),
+                ("left_hip","left_knee"),("left_knee","left_ankle"),("left_ankle","left_foot"),("left_foot","left_toe"),
+                ("right_hip","right_knee"),("right_knee","right_ankle"),("right_ankle","right_foot"),("right_foot","right_toe"),
+            )
         painter.setPen(QPen(QColor("#34415B"), 10, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         for a,b in bones:
             if a in points and b in points: painter.drawLine(points[a], points[b])
