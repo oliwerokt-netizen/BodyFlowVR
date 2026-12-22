@@ -221,7 +221,7 @@ def test_lying_preview_projection_preserves_full_lateral_body_width():
 
 
 @pytest.mark.parametrize("mode", ["safe", "extended"])
-def test_lying_osc_emits_only_hip_and_feet(mode):
+def test_lying_osc_is_suppressed_so_gogo_loco_owns_the_pose(mode):
     frame = TrackingFrame(
         timestamp=1.0,
         hmd=Transform(Vec3(0.0, 0.60, 0.0), Euler3(90.0, 0.0, 0.0)),
@@ -231,6 +231,6 @@ def test_lying_osc_emits_only_hip_and_feet(mode):
         source="simulator",
     )
     pose = PoseEstimator(AppConfig()).update(frame)
-    messages = build_tracker_messages(pose, mode=mode)
-    sent_ids = {int(address.split("/")[3]) for address, _ in messages}
-    assert sent_ids == {1, 3, 4}
+
+    assert {tracker.tracker_id for tracker in pose.tracker_poses} == {1, 3, 4}
+    assert build_tracker_messages(pose, mode=mode) == []
