@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import math
+import re
 from typing import Any
 
 from .models import EstimatedPose, TrackerPose
@@ -24,9 +25,15 @@ def build_tracker_messages(
         return []
     lying = pose.posture.startswith("lying_") or pose.posture == "prone"
     if lying:
-        # GoGo Loco owns the final lower-body animation; do not send estimated
-        # feet, knees, chest or elbows that can compete with its authored pose.
-        trackers = ((1, pose.hip),)
+        # Keep the user's preferred three-point support while lying. Do not
+        # add uncertain chest, knee or elbow estimates in Extended mode.
+        by_id = {tracker.tracker_id: tracker for tracker in pose.tracker_poses}
+        trackers = tuple(
+            (tracker_id, by_id.get(tracker_id, fallback))
+            for tracker_id, fallback in (
+                (1, pose.hip), (3, pose.left_foot), (4, pose.right_foot)
+            )
+        )
     elif mode == "extended" and pose.tracker_poses:
         by_id = {tracker.tracker_id: tracker for tracker in pose.tracker_poses}
         trackers = tuple((index, by_id[index]) for index in range(1, 9) if index in by_id)
@@ -52,6 +59,28 @@ def build_tracker_messages(
         if valid_tracker:
             messages.extend(tracker_messages)
     return messages
+
+
+def build_avatar_parameter_message(
+    parameter_name: str, value: bool | int | float
+) -> tuple[str, bool | int | float]:
+    """Build a validated VRChat avatar-parameter OSC message."""
+    if (
+        not isinstance(parameter_name, str)
+        or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./&-]{0,63}", parameter_name)
+    ):
+        raise ValueError("Avatar parameter name must be a plain parameter name.")
+    if isinstance(value, bool):
+        normalized: bool | int | float = value
+    elif isinstance(value, int):
+        if not -(2**31) <= value < 2**31:
+            raise ValueError("Avatar parameter integer must fit a 32-bit OSC integer.")
+        normalized = value
+    elif isinstance(value, float) and math.isfinite(value):
+        normalized = value
+    else:
+        raise ValueError("Avatar parameter value must be a finite bool, int or float.")
+    return f"/avatar/parameters/{parameter_name}", normalized
 
 
 class OscSender:
@@ -101,6 +130,24 @@ class OscSender:
         for address, payload in messages:
             self._client.send_message(address, payload)
         return messages
+
+    def send_avatar_parameter(
+        self,
+        parameter_name: str,
+        value: bool | int | float,
+        enabled: bool,
+    ) -> tuple[str, bool | int | float] | None:
+        """Send a VRChat avatar parameter only when live output is enabled."""
+        if not enabled:
+            return None
+        message = build_avatar_parameter_message(parameter_name, value)
+        if self.dry_run:
+            return message
+        if self._client is None:
+            raise RuntimeError("OSC sender is closed; create a new sender to transmit.")
+        address, payload = message
+        self._client.send_message(address, payload)
+        return message
 
     def close(self) -> None:
         """Close the UDP socket if the python-osc client exposes one."""
