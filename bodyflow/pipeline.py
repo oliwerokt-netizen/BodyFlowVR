@@ -183,7 +183,7 @@ class TrackingPipeline(QObject):
             pose = self.estimator.update(frame)
             enabled = self._osc_enabled and pose.valid and pose.posture == "standing"
             try:
-                messages = self.sender.send_pose(pose, enabled=enabled)
+                messages = self.sender.send_pose(pose, enabled=enabled, head=frame.hmd)
             except Exception as exc:
                 messages = []
                 self.status_changed.emit(f"OSC output error: {exc}")
