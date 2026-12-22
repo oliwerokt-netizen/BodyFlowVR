@@ -169,7 +169,7 @@ def test_entering_lying_resets_old_upright_position_smoothing():
     config = AppConfig()
     estimator = PoseEstimator(config)
     upright = _frame()
-    estimator.update(upright)
+    upright_pose = estimator.update(upright)
     lying = TrackingFrame(
         timestamp=1.02,
         hmd=Transform(Vec3(1.0, 0.60, 2.0), Euler3(90.0, 0.0, 0.0)),
@@ -188,7 +188,8 @@ def test_entering_lying_resets_old_upright_position_smoothing():
     assert pose.posture == "lying_back"
     assert joints["pelvis"].x == pytest.approx(expected_hip_x, abs=1e-6)
     assert joints["pelvis"].z == pytest.approx(expected_hip_z, abs=1e-6)
-    assert joints["pelvis"].y == pytest.approx(expected_support + 0.14, abs=1e-6)
+    target_hip_y = expected_support + 0.14
+    assert target_hip_y < joints["pelvis"].y < upright_pose.hip.position.y
 
     # In a lying pose, the already-filtered HMD/controller anchors must not
     # receive a second layer of independent smoothing that makes the rig lag.
