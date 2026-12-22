@@ -70,8 +70,12 @@ def build_avatar_parameter_message(
         or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./&-]{0,63}", parameter_name)
     ):
         raise ValueError("Avatar parameter name must be a plain parameter name.")
-    if isinstance(value, bool):
+    if parameter_name == "VRCEmote":
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 255:
+            raise ValueError("VRChat VRCEmote must be an integer between 0 and 255.")
         normalized: bool | int | float = value
+    elif isinstance(value, bool):
+        normalized = value
     elif isinstance(value, int):
         if not -(2**31) <= value < 2**31:
             raise ValueError("Avatar parameter integer must fit a 32-bit OSC integer.")
