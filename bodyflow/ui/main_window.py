@@ -209,7 +209,7 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.stop_button)
         controls.addSpacing(18)
         controls.addWidget(self.osc_checkbox)
-        tracker_output_note = QLabel("Hip + feet trackers run only while standing; paused for crouch / sit / lie")
+        tracker_output_note = QLabel("HMD alignment + hip/feet stream while standing; paused for crouch / sit / lie")
         tracker_output_note.setObjectName("MutedLabel")
         controls.addWidget(tracker_output_note)
         controls.addStretch(1)
@@ -714,7 +714,10 @@ class MainWindow(QMainWindow):
             self._on_status_changed("Run a posture test before previewing OSC.")
             return
         # Preview is always local; it must never bypass the live-output checkbox.
-        messages = build_tracker_messages(pose)
+        messages = build_tracker_messages(
+            pose,
+            head=self.pipeline.last_frame.hmd if self.pipeline.last_frame is not None else None,
+        )
         self.message_label.setText("\n".join(f"{address}  {payload}" for address, payload in messages) or "No valid tracker messages for this pose.")
 
     def _on_frame_ready(self, frame, pose) -> None:
