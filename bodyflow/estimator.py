@@ -710,6 +710,16 @@ class PoseEstimator:
             return "lying_back"
 
         if self._stable_posture is None:
+            is_lying_candidate = posture.startswith("lying_") or posture == "prone"
+            if is_lying_candidate:
+                # When tracking starts while already below the sitting band,
+                # treat the initial state as sitting and still require the same
+                # low-height dwell before selecting a GoGo Loco laydown pose.
+                self._stable_posture = "sitting"
+                self._candidate_posture = posture
+                self._candidate_posture_frames = 1
+                self._candidate_posture_since = timestamp if math.isfinite(timestamp) else None
+                return self._stable_posture
             self._stable_posture = posture
             return posture
         if posture == self._stable_posture:
