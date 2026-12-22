@@ -111,6 +111,17 @@ def test_laydown_requires_a_sustained_low_hmd_position(bed_config):
     assert confirmed_low.posture == "lying_back"
 
 
+def test_tracking_started_already_below_sitting_still_waits_before_laydown(bed_config):
+    estimator = PoseEstimator(bed_config)
+    first_low = estimator.update(frame(x=3.0, y=0.75, timestamp=2.00))
+    still_low = estimator.update(frame(x=3.0, y=0.75, timestamp=2.20))
+    confirmed_low = estimator.update(frame(x=3.0, y=0.75, timestamp=2.50))
+
+    assert first_low.posture == "sitting"
+    assert still_low.posture == "sitting"
+    assert confirmed_low.posture == "lying_back"
+
+
 def test_clear_upright_reference_is_classified_as_standing(bed_config):
     standing = frame(y=1.65, pitch=0.0)
 
@@ -148,7 +159,9 @@ def test_head_turn_to_right_maps_to_positive_side_roll(bed_config):
     estimator = PoseEstimator(bed_config)
     estimator.capture_neutral_heading(frame(x=3.0, y=0.60, pitch=90.0, yaw=0.0))
 
-    result = estimator.update(frame(x=3.0, y=0.60, pitch=90.0, yaw=75.0))
+    result = estimator.update(
+        replace(frame(x=3.0, y=0.60, pitch=90.0, yaw=75.0), source="simulator")
+    )
 
     assert result.side_roll_deg > 0.0
     assert result.posture == "lying_back"  # one smoothed sample does not snap sides
@@ -171,7 +184,9 @@ def test_disabling_side_roll_prevents_yaw_driven_body_rotation(bed_config):
     estimator = PoseEstimator(config)
     estimator.capture_neutral_heading(frame(x=3.0, y=0.60, pitch=90.0, yaw=0.0))
 
-    result = estimator.update(frame(x=3.0, y=0.60, pitch=90.0, yaw=85.0))
+    result = estimator.update(
+        replace(frame(x=3.0, y=0.60, pitch=90.0, yaw=85.0), source="simulator")
+    )
 
     assert result.side_roll_deg == pytest.approx(0.0)
     assert result.posture == "lying_back"
