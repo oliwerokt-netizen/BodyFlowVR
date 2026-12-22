@@ -584,7 +584,7 @@ class PoseEstimator:
             max_leg_reach = height * (
                 self.config.body.thigh_ratio + self.config.body.shin_ratio
             )
-            hip_side_offset = stance_width * 0.25
+            hip_side_offset = stance_width * 0.5
             vertical_leg_offset = 0.07
             max_forward_reach = math.sqrt(max(
                 0.0,
