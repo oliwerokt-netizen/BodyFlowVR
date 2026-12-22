@@ -344,16 +344,18 @@ def test_bed_corridor_always_locks_back_pose_independent_of_head_orientation(
     assert result.hip.rotation.z == pytest.approx(0.0)
 
 
-def test_bed_lying_pose_uses_torso_proportion_without_estimating_legs(bed_config):
+def test_bed_lying_pose_uses_torso_proportion_and_hip_feet_only(bed_config):
     estimator = PoseEstimator(bed_config)
 
     result = estimator.update(frame(y=0.47, pitch=0.0))
 
     expected_hip_distance = bed_config.height_m * bed_config.body.hip_from_head_ratio
     assert result.hip.position.z == pytest.approx(expected_hip_distance)
-    assert result.left_foot.position == result.hip.position
-    assert result.right_foot.position == result.hip.position
-    assert {tracker.tracker_id for tracker in result.tracker_poses} == {1}
+    assert result.left_foot.position.y == pytest.approx(bed_config.bed.height_m + 0.07)
+    assert result.right_foot.position.y == pytest.approx(bed_config.bed.height_m + 0.07)
+    assert result.left_foot.position != result.hip.position
+    assert result.right_foot.position != result.hip.position
+    assert {tracker.tracker_id for tracker in result.tracker_poses} == {1, 3, 4}
 
 
 def test_bed_lying_pose_uses_calibrated_heading_instead_of_head_yaw(bed_config):
