@@ -211,6 +211,10 @@ class TrackingPipeline(QObject):
         """Enable/disable OSC; leaving a GoGo Loco pose sends its exit button."""
         with self._process_lock:
             enabled = bool(enabled)
+            if not enabled:
+                reset_reference = getattr(self.sender, "reset_head_reference", None)
+                if callable(reset_reference):
+                    reset_reference()
             if not enabled and self._osc_enabled and self._gogo_loco_active:
                 now = time.monotonic()
                 self._send_gogo_button(255, now)
