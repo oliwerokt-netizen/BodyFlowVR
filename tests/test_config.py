@@ -17,6 +17,23 @@ def test_missing_profile_loads_documented_defaults(tmp_path):
     assert config.osc_tracker_mode == "safe"
 
 
+def test_gogo_loco_options_default_off_and_round_trip(tmp_path):
+    defaults = AppConfig()
+    assert defaults.gogo_loco_auto_laydown is False
+    assert defaults.gogo_loco_laydown_value == 237
+
+    selected = AppConfig(gogo_loco_auto_laydown=True, gogo_loco_laydown_value=235)
+    path = tmp_path / "gogo-loco-profile.json"
+    save_config(path, selected)
+    assert load_config(path) == selected
+
+
+@pytest.mark.parametrize("value", [0, 234, 236, 256, True])
+def test_config_rejects_unsupported_gogo_loco_preset(value):
+    config = AppConfig(gogo_loco_laydown_value=value)
+    assert any("GoGo Loco" in error for error in validate_config(config))
+
+
 def test_profile_round_trip_preserves_nested_settings(tmp_path):
     original = AppConfig(
         height_m=1.81,
