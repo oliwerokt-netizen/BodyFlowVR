@@ -193,7 +193,8 @@ class MainWindow(QMainWindow):
 
         controls_card = self._card("TRACKING CONTROL", "Start a preview, stop tracking, or enable local VRChat OSC output")
         controls_content = self._card_body(controls_card)
-        controls = QHBoxLayout(controls_content)
+        controls_layout = QVBoxLayout(controls_content)
+        controls = QHBoxLayout()
         self.start_button = QPushButton("▶  Start tracking")
         self.start_button.setObjectName("PrimaryButton")
         self.start_button.clicked.connect(self.pipeline.start)
@@ -219,6 +220,33 @@ class MainWindow(QMainWindow):
         self.osc_state = QLabel("OSC OFF · 127.0.0.1:9000")
         self.osc_state.setObjectName("MutedLabel")
         controls.addWidget(self.osc_state)
+        controls_layout.addLayout(controls)
+
+        gogo_row = QHBoxLayout()
+        self.gogo_loco_checkbox = QCheckBox("Auto GoGo Loco Laydown")
+        self.gogo_loco_checkbox.setToolTip(
+            "When lying is detected, send a GoGo Loco Laydown+ button through VRChat OSC. "
+            "Requires an avatar with the GoGo Loco Laydown+ menu."
+        )
+        self.gogo_loco_checkbox.toggled.connect(self._on_gogo_loco_options_changed)
+        self.gogo_loco_pose_combo = QComboBox()
+        self.gogo_loco_pose_combo.addItem("Long relax · VRCEmote 237", 237)
+        self.gogo_loco_pose_combo.addItem("Side legs forward · VRCEmote 235", 235)
+        self.gogo_loco_pose_combo.setToolTip(
+            "Choose a direct Laydown+ pose from the public GoGo Loco menu."
+        )
+        self.gogo_loco_pose_combo.currentIndexChanged.connect(self._on_gogo_loco_options_changed)
+        gogo_row.addWidget(self.gogo_loco_checkbox)
+        gogo_row.addWidget(QLabel("Laydown pose"))
+        gogo_row.addWidget(self.gogo_loco_pose_combo)
+        gogo_row.addStretch(1)
+        controls_layout.addLayout(gogo_row)
+        gogo_hint = QLabel(
+            "Requires GoGo Loco on your avatar. The option only sends the avatar action when live OSC is enabled."
+        )
+        gogo_hint.setObjectName("MutedLabel")
+        gogo_hint.setWordWrap(True)
+        controls_layout.addWidget(gogo_hint)
         layout.addWidget(controls_card)
         return page
 
@@ -501,6 +529,19 @@ class MainWindow(QMainWindow):
         mode_index = self.osc_mode_combo.findData(config.osc_tracker_mode)
         self.osc_mode_combo.setCurrentIndex(max(0, mode_index))
         self.pipeline.sender.tracker_mode = config.osc_tracker_mode
+        self.gogo_loco_checkbox.setChecked(config.gogo_loco_auto_laydown)
+        gogo_index = self.gogo_loco_pose_combo.findData(config.gogo_loco_laydown_value)
+        self.gogo_loco_pose_combo.setCurrentIndex(max(0, gogo_index))
+
+    def _on_gogo_loco_options_changed(self, *_args) -> None:
+        """Apply avatar-animation options immediately; profile save persists them."""
+        updated = replace(
+            self.config,
+            gogo_loco_auto_laydown=self.gogo_loco_checkbox.isChecked(),
+            gogo_loco_laydown_value=int(self.gogo_loco_pose_combo.currentData() or 237),
+        )
+        self.config = updated
+        self.pipeline.estimator.config = updated
 
     def _settings_from_controls(self) -> AppConfig:
         width = _optional_positive_float(self.bed_width_input.text())
@@ -533,6 +574,8 @@ class MainWindow(QMainWindow):
             side_roll_sensitivity=self.sensitivity_input.value(),
             osc_enabled=False,
             osc_tracker_mode=str(self.osc_mode_combo.currentData() or "safe"),
+            gogo_loco_auto_laydown=self.gogo_loco_checkbox.isChecked(),
+            gogo_loco_laydown_value=int(self.gogo_loco_pose_combo.currentData() or 237),
         )
 
     def _save_profile(self) -> None:
