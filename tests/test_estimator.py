@@ -165,11 +165,15 @@ def test_lying_body_heading_stays_at_neutral_heading_not_head_yaw(bed_config):
 def test_standing_to_lying_transition_smooths_hip_position(bed_config):
     estimator = PoseEstimator(bed_config)
     standing = estimator.update(frame(y=1.65, timestamp=1.0))
-    lying = estimator.update(frame(y=0.60, pitch=90.0, timestamp=2.0))
+    first_lying = estimator.update(frame(y=0.60, pitch=90.0, timestamp=1.03))
+    mid_lying = estimator.update(frame(y=0.60, pitch=90.0, timestamp=1.18))
+    settled_lying = estimator.update(frame(y=0.60, pitch=90.0, timestamp=1.50))
 
-    assert lying.posture == "lying_back"
-    assert lying.hip.position.y < standing.hip.position.y
-    assert lying.hip.position.y > bed_config.bed.height_m
+    assert first_lying.posture == mid_lying.posture == settled_lying.posture == "lying_back"
+    assert standing.hip.position.y > first_lying.hip.position.y
+    assert first_lying.hip.position.y > mid_lying.hip.position.y
+    assert mid_lying.hip.position.y > settled_lying.hip.position.y
+    assert settled_lying.hip.position.y > bed_config.bed.height_m
 
 
 def test_every_posture_emits_finite_tracker_coordinates(bed_config):
@@ -220,13 +224,11 @@ def test_raised_bed_tracker_feet_use_mattress_support_height(bed_config):
 
     assert result.bed_supported is True
     assert result.hip.position.y > bed_config.bed.height_m
-    assert result.left_foot.position.y == pytest.approx(bed_config.bed.height_m + 0.07)
-    assert result.right_foot.position.y == pytest.approx(bed_config.bed.height_m + 0.07)
+    assert result.left_foot.position == result.hip.position
+    assert result.right_foot.position == result.hip.position
 
 
-def test_leg_length_ratio_changes_estimated_lying_foot_reach(bed_config):
-    from dataclasses import replace
-
+def test_lying_pose_does_not_estimate_foot_reach_from_leg_proportions(bed_config):
     short_legs = PoseEstimator(
         replace(bed_config, body=replace(bed_config.body, leg_length_ratio=0.35))
     )
@@ -237,8 +239,10 @@ def test_leg_length_ratio_changes_estimated_lying_foot_reach(bed_config):
     short_pose = short_legs.update(frame(y=0.60, pitch=90.0))
     long_pose = long_legs.update(frame(y=0.60, pitch=90.0))
 
-    assert long_pose.left_foot.position.z > short_pose.left_foot.position.z
-    assert long_pose.right_foot.position.z > short_pose.right_foot.position.z
+    assert long_pose.hip.position == short_pose.hip.position
+    assert long_pose.left_foot.position == long_pose.hip.position
+    assert long_pose.right_foot.position == long_pose.hip.position
+    assert {tracker.tracker_id for tracker in long_pose.tracker_poses} == {1}
 
 
 def test_tracked_controllers_refine_upright_body_heading(bed_config):
@@ -333,26 +337,16 @@ def test_bed_corridor_always_locks_back_pose_independent_of_head_orientation(
     assert result.hip.rotation.z == pytest.approx(0.0)
 
 
-def test_bed_lying_pose_uses_torso_and_leg_proportions_for_body_length(bed_config):
+def test_bed_lying_pose_uses_torso_proportion_without_estimating_legs(bed_config):
     estimator = PoseEstimator(bed_config)
 
     result = estimator.update(frame(y=0.47, pitch=0.0))
 
     expected_hip_distance = bed_config.height_m * bed_config.body.hip_from_head_ratio
-    max_leg_reach = bed_config.height_m * (
-        bed_config.body.thigh_ratio + bed_config.body.shin_ratio
-    )
-    hip_side_offset = bed_config.height_m * bed_config.body.stance_width_ratio * 0.25
-    max_forward_reach = math.sqrt(
-        max_leg_reach**2 - hip_side_offset**2 - 0.025**2
-    )
-    expected_foot_distance = expected_hip_distance + min(
-        bed_config.height_m * bed_config.body.leg_length_ratio,
-        max_forward_reach,
-    )
     assert result.hip.position.z == pytest.approx(expected_hip_distance)
-    assert result.left_foot.position.z == pytest.approx(expected_foot_distance)
-    assert result.right_foot.position.z == pytest.approx(expected_foot_distance)
+    assert result.left_foot.position == result.hip.position
+    assert result.right_foot.position == result.hip.position
+    assert {tracker.tracker_id for tracker in result.tracker_poses} == {1}
 
 
 def test_bed_lying_pose_uses_calibrated_heading_instead_of_head_yaw(bed_config):
