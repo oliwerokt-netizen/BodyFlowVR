@@ -115,6 +115,25 @@ def test_live_sender_transmits_avatar_parameter_only_when_enabled(monkeypatch):
     sender.close()
 
 
+def test_sender_realigns_once_after_live_output_is_restarted():
+    sender = osc_module.OscSender()
+    head = Transform(
+        position=Vec3(0.0, 1.65, 0.0),
+        rotation=Euler3(0.0, 10.0, 0.0),
+    )
+
+    first = sender.send_pose(example_pose(), enabled=True, head=head)
+    continued = sender.send_pose(example_pose(), enabled=True, head=head)
+    disabled = sender.send_pose(example_pose(), enabled=False, head=head)
+    restarted = sender.send_pose(example_pose(), enabled=True, head=head)
+
+    assert len(first) == 8
+    assert len(continued) == 6
+    assert disabled == []
+    assert len(restarted) == 8
+    sender.close()
+
+
 def test_invalid_tracker_mode_is_rejected():
     with pytest.raises(ValueError, match="tracker mode"):
         osc_module.build_tracker_messages(example_pose(), mode="unknown")
