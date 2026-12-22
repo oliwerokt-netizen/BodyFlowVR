@@ -179,7 +179,7 @@ def test_tracker_stream_is_enabled_only_while_standing():
         pipeline.process_once()
 
     assert [enabled for _, enabled in sender.calls] == [
-        True, True, False, False, False, False
+        True, False, False, False, False, False
     ]
 
 
