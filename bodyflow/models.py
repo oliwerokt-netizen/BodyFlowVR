@@ -76,6 +76,8 @@ class AppConfig:
     side_roll_sensitivity: float = 1.0
     osc_enabled: bool = False
     osc_tracker_mode: str = "safe"
+    gogo_loco_auto_laydown: bool = False
+    gogo_loco_laydown_value: int = 237
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-compatible dictionary of profile settings."""
@@ -107,6 +109,8 @@ class AppConfig:
             side_roll_sensitivity=float(data.get("side_roll_sensitivity", 1.0)),
             osc_enabled=bool(data.get("osc_enabled", False)),
             osc_tracker_mode=str(data.get("osc_tracker_mode", "safe")),
+            gogo_loco_auto_laydown=bool(data.get("gogo_loco_auto_laydown", False)),
+            gogo_loco_laydown_value=int(data.get("gogo_loco_laydown_value", 237)),
         )
 
 
