@@ -18,28 +18,19 @@ except ImportError:  # Keep estimator/simulator mode usable without optional set
 def build_tracker_messages(
     pose: EstimatedPose, mode: str = "safe"
 ) -> list[tuple[str, list[float]]]:
-    """Build safe hip/feet or opt-in eight-point virtual tracker OSC messages."""
+    """Build hip + both feet OSC messages in every posture and legacy mode."""
     if mode not in {"safe", "extended"}:
         raise ValueError("OSC tracker mode must be 'safe' or 'extended'.")
     if not pose.valid:
         return []
-    lying = pose.posture.startswith("lying_") or pose.posture == "prone"
-    if lying:
-        # Keep the user's preferred three-point support while lying. Do not
-        # add uncertain chest, knee or elbow estimates in Extended mode.
-        by_id = {tracker.tracker_id: tracker for tracker in pose.tracker_poses}
-        trackers = tuple(
-            (tracker_id, by_id.get(tracker_id, fallback))
-            for tracker_id, fallback in (
-                (1, pose.hip), (3, pose.left_foot), (4, pose.right_foot)
-            )
-        )
-    elif mode == "extended" and pose.tracker_poses:
-        by_id = {tracker.tracker_id: tracker for tracker in pose.tracker_poses}
-        trackers = tuple((index, by_id[index]) for index in range(1, 9) if index in by_id)
-    else:
-        # Without body sensors, chest/knee/elbow positions are only inferred.
-        trackers = ((1, pose.hip), (3, pose.left_foot), (4, pose.right_foot))
+    # Keep avatar tracking deliberately minimal in every posture. The
+    # legacy "extended" mode is accepted for old profiles/API callers, but
+    # it no longer emits chest, knee, ankle or elbow tracker points.
+    trackers = (
+        (1, pose.hip),
+        (3, pose.left_foot),
+        (4, pose.right_foot),
+    )
 
     messages: list[tuple[str, list[float]]] = []
     for tracker_id, tracker in trackers:
