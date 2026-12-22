@@ -142,7 +142,7 @@ def test_gogo_loco_automates_sitting_crouch_laydown_and_return():
         posture_frame(10.93, lying=True),
         posture_frame(11.06, lying=True),
         posture_frame(11.09),
-        posture_frame(11.20),
+        posture_frame(11.35),
     ]
     sender = FakeSender()
     config = AppConfig(gogo_loco_auto_laydown=True, gogo_loco_laydown_value=237)
