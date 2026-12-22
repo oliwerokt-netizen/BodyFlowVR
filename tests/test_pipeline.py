@@ -30,8 +30,8 @@ class FakeSender:
         self.parameter_calls = []
         self.closed = False
 
-    def send_pose(self, pose, enabled):
-        self.calls.append((pose, enabled))
+    def send_pose(self, pose, enabled, head=None):
+        self.calls.append((pose, enabled, head))
         return [("preview", [])] if enabled and pose.valid else []
 
     def send_avatar_parameter(self, name, value, enabled):
