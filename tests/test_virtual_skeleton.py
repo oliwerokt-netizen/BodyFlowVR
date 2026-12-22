@@ -56,13 +56,13 @@ def test_configured_height_scales_skeleton_proportions():
     assert tall_width > short_width
 
 
-def test_safe_and_extended_modes_select_three_or_eight_tracker_points():
+@pytest.mark.parametrize("mode", ["safe", "extended"])
+def test_all_osc_modes_send_only_hip_and_both_feet(mode):
     pose = PoseEstimator(AppConfig()).update(_frame())
-    safe = build_tracker_messages(pose, mode="safe")
-    extended = build_tracker_messages(pose, mode="extended")
-    assert len(safe) == 6
-    assert {int(address.split("/")[3]) for address, _ in extended} == set(range(1, 9))
-    assert len(extended) == 16
+    messages = build_tracker_messages(pose, mode=mode)
+    sent_ids = {int(address.split("/")[3]) for address, _ in messages}
+    assert sent_ids == {1, 3, 4}
+    assert len(messages) == 6
 
 
 def test_extended_mode_falls_back_to_safe_for_old_pose_models():
@@ -70,7 +70,7 @@ def test_extended_mode_falls_back_to_safe_for_old_pose_models():
     legacy = replace(pose, tracker_poses=())
     assert len(build_tracker_messages(legacy, mode="extended")) == 6
 
-def test_extended_mode_skips_only_a_non_finite_virtual_tracker():
+def test_unused_non_finite_virtual_tracker_does_not_affect_hip_feet_output():
     pose = PoseEstimator(AppConfig()).update(_frame())
     bad_tracker = TrackerPose(5, Vec3(float("nan"), 0.0, 0.0), pose.tracker_poses[4].rotation)
     corrupted = replace(
@@ -79,7 +79,8 @@ def test_extended_mode_skips_only_a_non_finite_virtual_tracker():
     )
     messages = build_tracker_messages(corrupted, mode="extended")
     sent_ids = {int(address.split("/")[3]) for address, _ in messages}
-    assert sent_ids == {1, 2, 3, 4, 6, 7, 8}
+    assert sent_ids == {1, 3, 4}
+    assert len(messages) == 6
 
 def _distance(a, b):
     return math.sqrt((a.x-b.x)**2 + (a.y-b.y)**2 + (a.z-b.z)**2)
