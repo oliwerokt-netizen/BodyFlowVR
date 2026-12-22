@@ -64,9 +64,11 @@ def test_tracker_message_builder_includes_head_alignment_when_reference_is_suppl
     assert len(messages) == 8
 
 
-def test_invalid_head_reference_prevents_misaligned_tracker_output():
+def test_invalid_head_reference_is_skipped_without_dropping_live_trackers():
     head = Transform(position=Vec3(0.0, 1.6, 0.0), valid=False)
-    assert osc_module.build_tracker_messages(example_pose(), head=head) == []
+    messages = osc_module.build_tracker_messages(example_pose(), head=head)
+    assert len(messages) == 6
+    assert all("/head/" not in address for address, _ in messages)
 
 
 def test_avatar_parameter_message_uses_vrchat_parameter_address():
@@ -209,12 +211,19 @@ def test_live_sender_transmits_head_alignment_with_tracker_messages(monkeypatch)
         rotation=Euler3(0.0, 20.0, 0.0),
     )
 
-    messages = sender.send_pose(example_pose(), enabled=True, head=head)
+    first = sender.send_pose(example_pose(), enabled=True, head=head)
+    moved_head = Transform(
+        position=Vec3(0.0, 1.45, 0.2),
+        rotation=Euler3(0.0, 65.0, 0.0),
+    )
+    second = sender.send_pose(example_pose(), enabled=True, head=moved_head)
 
-    assert sent == messages
-    assert len(sent) == 8
+    assert sent[:8] == first
+    assert len(first) == 8
+    assert len(second) == 6
     assert sent[0] == ("/tracking/trackers/head/position", [0.0, 1.65, 0.0])
     assert sent[1] == ("/tracking/trackers/head/rotation", [0.0, 20.0, 0.0])
+    assert all("/head/" not in address for address, _ in second)
     sender.close()
 
 
