@@ -2,7 +2,7 @@
 
 **Trackerless body-pose estimation for VRChat · Windows 10/11 · Quest 2 PCVR**
 
-BodyFlow VR builds a virtual body preview from the headset and hand-controller poses available through SteamVR. It estimates body proportions and joints for visual feedback, but VRChat OSC output is deliberately limited to three tracker points while standing: hip, left foot and right foot. Tracker output is paused in crouching, sitting and lying postures so GoGo Loco can own those avatar animations. When enabled, BodyFlow can select a GoGo Loco chair-sit pose or a Laydown+ pose automatically. It is designed for Quest 2 connected to PCVR with SteamLink and does not create physical trackers, require cameras or use IR sensors.
+BodyFlow VR builds a virtual body preview from the headset and hand-controller poses available through SteamVR. It estimates body proportions and joints for visual feedback. While standing, it sends three tracker points (hip and both feet) plus VRChat's optional HMD reference messages to align SteamVR tracking space with the avatar. Tracker output is paused in crouching, sitting and lying postures so GoGo Loco can own those avatar animations. When enabled, BodyFlow can select a GoGo Loco chair-sit pose or a Laydown+ pose automatically. It is designed for Quest 2 connected to PCVR with SteamLink and does not create physical trackers, require cameras or use IR sensors.
 
 > **Accuracy note:** a headset and two controllers do not measure your legs, hips, or torso. BodyFlow VR infers those positions from headset/controller poses, body proportions, posture rules, bed geometry, and temporal filtering. Treat every inferred body position as an estimate, not sensor-grade full-body tracking. Outside the bed zone, head-turn-to-side-roll remains a configurable heuristic and cannot always distinguish rolling over from simply looking around. Inside the calibrated bed head-height zone, BodyFlow deliberately locks the avatar to lying on its back and ignores head pitch/yaw/roll for body posture.
 
@@ -16,7 +16,7 @@ BodyFlow VR builds a virtual body preview from the headset and hand-controller p
 - Configurable head-yaw-to-side-roll deadzone, sensitivity, and smoothing.
 - 72 Hz default pose-processing loop with lightweight deterministic inverse kinematics; actual timing follows SteamVR sample availability and PC scheduling.
 - Live connected virtual-skeleton preview with HMD/controller inputs distinguished from inferred joints; lying preview shows the hip and both feet without invented knees or intermediate joints.
-- VRChat OSC preview and live output are limited to hip and both feet (tracker IDs 1, 3, 4) while standing; tracker messages pause during crouching, sitting and lying. No chest, knee or elbow trackers are sent.
+- VRChat OSC preview and live output send hip and both feet (tracker IDs 1, 3, 4), plus HMD position/yaw alignment, while standing; all tracking messages pause during crouching, sitting and lying. No chest, knee or elbow trackers are sent.
 - Optional GoGo Loco automation: chair-sit is selected when sitting is detected, GoGo Loco's built-in Upright logic handles crouching, and a selected Laydown+ preset is triggered after the HMD stays below the sitting-height band. This is disabled by default and requires live OSC.
 - Repeatable testing with no fixed session duration; calibration settings are saved as JSON.
 
@@ -107,10 +107,10 @@ For future higher accuracy, the most meaningful upgrades are optional lower-leg/
 3. Return to BodyFlow VR. The default destination is `127.0.0.1:9000` (local PC only).
 4. Start hardware tracking and check the estimated positions in the dashboard and OSC preview.
 5. Only when the estimates look reasonable, check **Enable live OSC output**. Unchecking it or pressing **Stop** disables further output. Live output is off by default.
-6. In VRChat, complete its body-tracking calibration flow if the current avatar/instance requires it. Use a compatible avatar and verify the tracker mapping in VRChat.
+6. In VRChat, open the Action Menu and enable **OSC** and **OSC Trackers** (where shown). BodyFlow sends `/tracking/trackers/head/position` and `/tracking/trackers/head/rotation` while standing so VRChat can align the SteamVR tracking space to your avatar's head. Open the Quick Menu and complete **Calibrate FBT** when available. Use a compatible avatar and check the OSC Debug view to confirm the head, hip and feet messages are arriving.
 7. Optional: check **Auto GoGo Loco posture control** and choose **Long relax** or **Side legs forward** for lying. With live OSC enabled, sitting sends the verified GoGo Loco chair button (`VRCEmote=253`), crouching is left to GoGo Loco's native `Upright` locomotion logic, and staying below the sitting-height band for 0.42 seconds triggers the chosen Laydown+ pose. Standing sends the GoGo Loco exit value (`255`). The option is off by default.
 
-BodyFlow sends only three tracker points while the avatar is in the standing posture: **tracker ID 1 (hip), ID 3 (left foot), and ID 4 (right foot)**. Tracker output is paused when posture is crouching, sitting, or lying, so estimated targets do not fight GoGo Loco poses. The Extended mode has been removed from the dashboard, and older profiles that previously selected it are automatically restricted to the same hip-and-feet set. No torso/chest, knee, ankle or elbow tracker messages are sent.
+While standing, BodyFlow sends **tracker ID 1 (hip), ID 3 (left foot), and ID 4 (right foot)** along with the VRChat head-reference position and yaw messages. The head reference allows VRChat to translate and yaw-align the incoming SteamVR tracking space to the avatar. All tracking messages pause when posture is crouching, sitting, or lying, so estimated targets do not fight GoGo Loco poses. The Extended mode has been removed from the dashboard, and older profiles that previously selected it are automatically restricted to the same hip-and-feet set. No torso/chest, knee, ankle or elbow tracker messages are sent.
 
 When **Auto GoGo Loco posture control** is enabled, BodyFlow sends the GoGo Loco `VRCEmote` Int parameter through VRChat's `/avatar/parameters/VRCEmote` OSC route. The current public GoGo Loco menus expose a direct chair pose button (**253**) and Laydown+ buttons: **Long relax (237)** and **Side legs forward (235)**. BodyFlow sends the selected action as a short button pulse, then releases it to zero; when returning to standing/crouching it sends the relevant pose exit value (**255**). Crouching itself is handled by GoGo Loco's existing Base controller and VRChat's built-in `Upright` state; BodyFlow does not try to write that read-only built-in parameter, nor does it misuse the `Go/Float` height/fly feature as a posture control. The control is off by default, and live OSC must be enabled.
 
@@ -124,7 +124,7 @@ The tracker set while standing is:
 | 3 | Left foot |
 | 4 | Right foot |
 
-Each position and rotation message contains three floats. The avatar receives no torso/chest or elbow tracker data from BodyFlow. OSC traffic is restricted to loopback; the app does not send tracking data to an external server. Simulator mode is always dry-run and cannot transmit live tracker data.
+Each position and rotation message contains three floats. The head-reference position aligns the source frame each update, and the head-reference rotation supplies yaw alignment as documented by VRChat. The avatar receives no torso/chest or elbow tracker data from BodyFlow. OSC traffic is restricted to loopback; the app does not send tracking data to an external server. Simulator mode is always dry-run and cannot transmit live tracker data.
 
 ## Profiles and files
 
@@ -157,7 +157,7 @@ Confirm that bed width and length are set, the bed outline is calibrated and pos
 
 **The avatar does not follow the trackers**
 
-Confirm that VRChat OSC is enabled, the local receiver is using port 9000, live output is checked, and BodyFlow VR shows a valid HMD pose. Ensure the avatar/VRChat body-tracking calibration is compatible with the tracker points being sent.
+Confirm that VRChat OSC and OSC Trackers are enabled, the local receiver is using port 9000, live output is checked, and BodyFlow VR shows a valid HMD pose plus six standing messages (head position/yaw, hip, and both feet). Open VRChat's OSC Debug view to verify incoming `/tracking/trackers/...` addresses, then run Calibrate FBT. If messages appear in OSC Debug but the avatar does not move, check avatar compatibility and the FBT calibration state.
 
 **GoGo Loco does not automatically change posture**
 
