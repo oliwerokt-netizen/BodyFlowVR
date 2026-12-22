@@ -4,7 +4,7 @@ from dataclasses import replace
 import pytest
 
 import bodyflow.osc as osc_module
-from bodyflow.models import EstimatedPose, Euler3, TrackerPose, Vec3
+from bodyflow.models import EstimatedPose, Euler3, TrackerPose, Transform, Vec3
 
 
 def example_pose(valid=True):
@@ -47,6 +47,26 @@ def test_tracker_output_is_paused_while_gogo_loco_controls_lower_postures(mode, 
     pose = replace(example_pose(), posture=posture)
 
     assert osc_module.build_tracker_messages(pose, mode=mode) == []
+
+
+def test_tracker_message_builder_includes_head_alignment_when_reference_is_supplied():
+    head = Transform(
+        position=Vec3(0.1, 1.65, -0.3),
+        rotation=Euler3(12.0, 35.0, -4.0),
+    )
+
+    messages = osc_module.build_tracker_messages(example_pose(), head=head)
+
+    assert messages[:2] == [
+        ("/tracking/trackers/head/position", [0.1, 1.65, -0.3]),
+        ("/tracking/trackers/head/rotation", [0.0, 35.0, 0.0]),
+    ]
+    assert len(messages) == 8
+
+
+def test_invalid_head_reference_prevents_misaligned_tracker_output():
+    head = Transform(position=Vec3(0.0, 1.6, 0.0), valid=False)
+    assert osc_module.build_tracker_messages(example_pose(), head=head) == []
 
 
 def test_avatar_parameter_message_uses_vrchat_parameter_address():
