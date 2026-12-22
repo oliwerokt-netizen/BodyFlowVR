@@ -136,7 +136,9 @@ def test_yaw_wraparound_does_not_create_a_full_body_roll(bed_config):
     estimator = PoseEstimator(bed_config)
     estimator.capture_neutral_heading(frame(x=3.0, y=0.60, pitch=90.0, yaw=179.0))
 
-    result = estimator.update(frame(x=3.0, y=0.60, pitch=90.0, yaw=-179.0))
+    result = estimator.update(
+        replace(frame(x=3.0, y=0.60, pitch=90.0, yaw=-179.0), source="simulator")
+    )
 
     assert abs(result.side_roll_deg) < 5.0
     assert result.posture == "lying_back"
