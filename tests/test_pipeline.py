@@ -253,7 +253,7 @@ def test_live_output_is_disabled_until_explicitly_enabled():
     pipeline.set_osc_enabled(False)
     pipeline.process_once()
 
-    assert [enabled for _, enabled in sender.calls] == [False, True, False]
+    assert [enabled for _, enabled, _ in sender.calls] == [False, True, False]
 
 
 def test_stop_ends_polling_thread_and_stops_source():
