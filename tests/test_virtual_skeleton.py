@@ -139,7 +139,7 @@ def test_un_calibrated_lying_keeps_torso_connected_and_support_plane_stable():
     second = {joint.name: joint.position for joint in second_pose.skeleton}
     assert second["chest"].y == pytest.approx(first["chest"].y, abs=1e-6)
 
-def test_lying_pose_hands_lower_body_to_avatar_animation():
+def test_lying_pose_tracks_hip_and_feet_without_inventing_knees():
     config = AppConfig()
     frame = TrackingFrame(
         timestamp=1.0,
@@ -150,19 +150,17 @@ def test_lying_pose_hands_lower_body_to_avatar_animation():
         source="simulator",
     )
     pose = PoseEstimator(config).update(frame)
-    joints = {joint.name for joint in pose.skeleton}
-    generated_leg_joints = {
+    joints = {joint.name: joint.position for joint in pose.skeleton}
+    fabricated_leg_joints = {
         "left_hip", "right_hip", "left_knee", "right_knee",
-        "left_ankle", "right_ankle", "left_foot", "right_foot",
-        "left_toe", "right_toe",
+        "left_ankle", "right_ankle", "left_toe", "right_toe",
     }
 
-    assert generated_leg_joints.isdisjoint(joints)
-    assert {tracker.tracker_id for tracker in pose.tracker_poses} == {1}
-    # Legacy foot fields are inert placeholders and mirror the hip; they are
-    # never included in the OSC tracker set while the avatar animates the legs.
-    assert pose.left_foot.position == pose.hip.position
-    assert pose.right_foot.position == pose.hip.position
+    assert fabricated_leg_joints.isdisjoint(joints)
+    assert {"left_foot", "right_foot"}.issubset(joints)
+    assert {tracker.tracker_id for tracker in pose.tracker_poses} == {1, 3, 4}
+    assert pose.left_foot.position != pose.hip.position
+    assert pose.right_foot.position != pose.hip.position
 
 
 def test_entering_lying_resets_old_upright_position_smoothing():
@@ -222,7 +220,7 @@ def test_lying_preview_projection_preserves_full_lateral_body_width():
 
 
 @pytest.mark.parametrize("mode", ["safe", "extended"])
-def test_lying_osc_only_emits_hip(mode):
+def test_lying_osc_emits_only_hip_and_feet(mode):
     frame = TrackingFrame(
         timestamp=1.0,
         hmd=Transform(Vec3(0.0, 0.60, 0.0), Euler3(90.0, 0.0, 0.0)),
@@ -234,4 +232,4 @@ def test_lying_osc_only_emits_hip(mode):
     pose = PoseEstimator(AppConfig()).update(frame)
     messages = build_tracker_messages(pose, mode=mode)
     sent_ids = {int(address.split("/")[3]) for address, _ in messages}
-    assert sent_ids == {1}
+    assert sent_ids == {1, 3, 4}
