@@ -167,6 +167,12 @@ def classify_posture(
         )
         return "lying_back", 0.96, True, diagnostic
 
+    # If the user is still inside the calibrated bed footprint but above the
+    # configured head-height limit, do not infer a floor-lying pose just from
+    # the low absolute headset height. The bed calibration is the stronger
+    # reference in this area.
+    above_bed_entry_limit = bed_candidate and position.y > upper_corridor
+
     if floor_supported:
         posture = "prone" if pitch <= -55.0 else "lying_back"
         return posture, 0.88, False, "Lying estimate supported by floor-level headset height."
@@ -177,8 +183,8 @@ def classify_posture(
         return "standing", 0.90, False, "Upright headset near standing reference height."
     if height_ratio >= CROUCHING_HEIGHT_RATIO:
         return "crouching", 0.76, False, "Headset is in the GoGo Loco crouch height band."
-    if height_ratio >= SITTING_HEIGHT_RATIO:
-        return "sitting", 0.80, False, "Headset is in the GoGo Loco sitting height band."
+    if height_ratio >= SITTING_HEIGHT_RATIO or above_bed_entry_limit:
+        return "sitting", 0.80, False, "Headset is in the GoGo Loco sitting height band or above the calibrated bed entry limit."
     return (
         "lying_back",
         0.84,
