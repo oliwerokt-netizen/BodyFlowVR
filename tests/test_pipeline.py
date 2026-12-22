@@ -78,12 +78,14 @@ class SequenceSource:
         pass
 
 
-def posture_frame(timestamp, lying=False):
+def posture_frame(timestamp, lying=False, y=None):
+    height = 0.60 if lying else (1.65 if y is None else y)
+    pitch = 90.0 if lying else 0.0
     return TrackingFrame(
         timestamp=timestamp,
         hmd=Transform(
-            Vec3(0.0, 0.60 if lying else 1.65, 0.0),
-            Euler3(90.0 if lying else 0.0, 0.0, 0.0),
+            Vec3(0.0, height, 0.0),
+            Euler3(pitch, 0.0, 0.0),
         ),
         connected=True,
         source="simulator",
@@ -124,6 +126,61 @@ def test_gogo_loco_auto_action_is_opt_in_and_requires_live_osc():
     pipeline.process_once()
 
     assert sender.parameter_calls == []
+
+
+def test_gogo_loco_automates_sitting_crouch_laydown_and_return():
+    frames = [
+        posture_frame(10.00),
+        posture_frame(10.03, y=0.95),
+        posture_frame(10.06, y=0.95),
+        posture_frame(10.30, y=0.95),
+        posture_frame(10.33, y=1.10),
+        posture_frame(10.36, y=1.10),
+        posture_frame(10.60, y=1.10),
+        posture_frame(10.63, lying=True),
+        posture_frame(10.90, lying=True),
+        posture_frame(10.93),
+        posture_frame(11.20),
+    ]
+    sender = FakeSender()
+    config = AppConfig(gogo_loco_auto_laydown=True, gogo_loco_laydown_value=237)
+    pipeline = TrackingPipeline(SequenceSource(frames), PoseEstimator(config), sender)
+    pipeline.set_osc_enabled(True)
+
+    for _ in frames:
+        pipeline.process_once()
+
+    assert sender.parameter_calls == [
+        ("VRCEmote", 253),
+        ("VRCEmote", 0),
+        ("VRCEmote", 255),
+        ("VRCEmote", 0),
+        ("VRCEmote", 237),
+        ("VRCEmote", 0),
+        ("VRCEmote", 255),
+        ("VRCEmote", 0),
+    ]
+
+
+def test_tracker_stream_is_enabled_only_while_standing():
+    frames = [
+        posture_frame(20.00),
+        posture_frame(20.03, y=0.95),
+        posture_frame(20.06, y=0.95),
+        posture_frame(20.09, y=1.10),
+        posture_frame(20.12, y=1.10),
+        posture_frame(20.15, lying=True),
+    ]
+    sender = FakeSender()
+    pipeline = TrackingPipeline(SequenceSource(frames), PoseEstimator(AppConfig()), sender)
+    pipeline.set_osc_enabled(True)
+
+    for _ in frames:
+        pipeline.process_once()
+
+    assert [enabled for _, enabled in sender.calls] == [
+        True, True, False, False, False, False
+    ]
 
 
 
