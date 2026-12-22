@@ -180,10 +180,25 @@ def test_tracker_stream_is_enabled_only_while_standing():
     for _ in frames:
         pipeline.process_once()
 
-    assert [enabled for _, enabled in sender.calls] == [
+    assert [enabled for _, enabled, _ in sender.calls] == [
         True, False, False, False, False, False
     ]
 
+
+
+def test_pipeline_forwards_hmd_reference_for_vrchat_tracking_space_alignment():
+    frame = valid_frame(source="steamvr")
+    source = FakeSource(frame)
+    sender = FakeSender()
+    pipeline = TrackingPipeline(source, PoseEstimator(AppConfig()), sender)
+    pipeline.set_osc_enabled(True)
+
+    pipeline.process_once()
+
+    pose, enabled, head = sender.calls[-1]
+    assert pose.valid is True
+    assert enabled is True
+    assert head == frame.hmd
 
 
 def test_pipeline_process_once_emits_a_frame_and_estimated_pose():
