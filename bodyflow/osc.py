@@ -18,13 +18,14 @@ except ImportError:  # Keep estimator/simulator mode usable without optional set
 def build_tracker_messages(
     pose: EstimatedPose, mode: str = "safe"
 ) -> list[tuple[str, list[float]]]:
-    """Build hip + both feet OSC messages in every posture and legacy mode."""
+    """Build hip + feet messages only while upright standing is active."""
     if mode not in {"safe", "extended"}:
         raise ValueError("OSC tracker mode must be 'safe' or 'extended'.")
-    if not pose.valid:
+    if not pose.valid or pose.posture != "standing":
+        # GoGo Loco owns crouching, sitting and lying animations. Continuing to
+        # stream estimated hip/feet points in these states fights those poses.
         return []
-    # Keep avatar tracking deliberately minimal in every posture. The
-    # legacy "extended" mode is accepted for old profiles/API callers, but
+    # The legacy "extended" mode is accepted for old profiles/API callers, but
     # it no longer emits chest, knee, ankle or elbow tracker points.
     trackers = (
         (1, pose.hip),
