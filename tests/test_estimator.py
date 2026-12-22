@@ -224,25 +224,32 @@ def test_raised_bed_tracker_feet_use_mattress_support_height(bed_config):
 
     assert result.bed_supported is True
     assert result.hip.position.y > bed_config.bed.height_m
-    assert result.left_foot.position == result.hip.position
-    assert result.right_foot.position == result.hip.position
+    assert result.left_foot.position.y == pytest.approx(bed_config.bed.height_m + 0.07)
+    assert result.right_foot.position.y == pytest.approx(bed_config.bed.height_m + 0.07)
+    assert {tracker.tracker_id for tracker in result.tracker_poses} == {1, 3, 4}
 
 
-def test_lying_pose_does_not_estimate_foot_reach_from_leg_proportions(bed_config):
-    short_legs = PoseEstimator(
-        replace(bed_config, body=replace(bed_config.body, leg_length_ratio=0.35))
+def test_lying_feet_follow_configured_reach_but_stay_within_leg_length(bed_config):
+    short_config = replace(bed_config, body=replace(bed_config.body, leg_length_ratio=0.35))
+    long_config = replace(bed_config, body=replace(bed_config.body, leg_length_ratio=0.65))
+    short_pose = PoseEstimator(short_config).update(frame(y=0.60, pitch=90.0))
+    long_pose = PoseEstimator(long_config).update(frame(y=0.60, pitch=90.0))
+
+    short_reach = math.dist(
+        (short_pose.hip.position.x, short_pose.hip.position.y, short_pose.hip.position.z),
+        (short_pose.left_foot.position.x, short_pose.left_foot.position.y, short_pose.left_foot.position.z),
     )
-    long_legs = PoseEstimator(
-        replace(bed_config, body=replace(bed_config.body, leg_length_ratio=0.65))
+    long_reach = math.dist(
+        (long_pose.hip.position.x, long_pose.hip.position.y, long_pose.hip.position.z),
+        (long_pose.left_foot.position.x, long_pose.left_foot.position.y, long_pose.left_foot.position.z),
+    )
+    maximum_reach = bed_config.height_m * (
+        bed_config.body.thigh_ratio + bed_config.body.shin_ratio
     )
 
-    short_pose = short_legs.update(frame(y=0.60, pitch=90.0))
-    long_pose = long_legs.update(frame(y=0.60, pitch=90.0))
-
-    assert long_pose.hip.position == short_pose.hip.position
-    assert long_pose.left_foot.position == long_pose.hip.position
-    assert long_pose.right_foot.position == long_pose.hip.position
-    assert {tracker.tracker_id for tracker in long_pose.tracker_poses} == {1}
+    assert long_reach > short_reach
+    assert long_reach <= maximum_reach
+    assert {tracker.tracker_id for tracker in long_pose.tracker_poses} == {1, 3, 4}
 
 
 def test_tracked_controllers_refine_upright_body_heading(bed_config):
