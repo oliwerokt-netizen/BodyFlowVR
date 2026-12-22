@@ -23,13 +23,15 @@ def build_tracker_messages(
     if not pose.valid:
         return []
     lying = pose.posture.startswith("lying_") or pose.posture == "prone"
-    if mode == "extended" and pose.tracker_poses and not lying:
+    if lying:
+        # GoGo Loco owns the final lower-body animation; do not send estimated
+        # feet, knees, chest or elbows that can compete with its authored pose.
+        trackers = ((1, pose.hip),)
+    elif mode == "extended" and pose.tracker_poses:
         by_id = {tracker.tracker_id: tracker for tracker in pose.tracker_poses}
         trackers = tuple((index, by_id[index]) for index in range(1, 9) if index in by_id)
     else:
         # Without body sensors, chest/knee/elbow positions are only inferred.
-        # VRChat's IK can compensate better from hip + feet than from several
-        # low-confidence points, especially when the user is lying down.
         trackers = ((1, pose.hip), (3, pose.left_foot), (4, pose.right_foot))
 
     messages: list[tuple[str, list[float]]] = []

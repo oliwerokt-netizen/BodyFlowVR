@@ -27,6 +27,8 @@ BED_HEIGHT_RELEASE_MARGIN_M = 0.18
 # Estimated vertical clearance between the HMD origin and the lying body's support plane.
 # It is height-scaled and captured once per lying episode to avoid torso drift.
 LYING_HEAD_CLEARANCE_RATIO = 0.085
+# The hip anchor eases vertically between upright and avatar-driven lying poses.
+LYING_TRANSITION_SECONDS = 0.40
 
 
 def _low_pass_alpha(cutoff_hz: float, dt: float) -> float:
@@ -187,6 +189,10 @@ class PoseEstimator:
         self._bed_lie_latched = False
         self._lying_support_y_m: float | None = None
         self._last_output_lying: bool | None = None
+        self._last_hip_position: Vec3 | None = None
+        self._last_update_timestamp: float | None = None
+        self._hip_transition_start_y: float | None = None
+        self._hip_transition_started_at: float | None = None
 
     def reset(self) -> None:
         """Clear captured references and smoothing state."""
@@ -202,6 +208,10 @@ class PoseEstimator:
         self._bed_lie_latched = False
         self._lying_support_y_m = None
         self._last_output_lying = None
+        self._last_hip_position = None
+        self._last_update_timestamp = None
+        self._hip_transition_start_y = None
+        self._hip_transition_started_at = None
 
     def capture_standing_reference(self, frame: TrackingFrame) -> None:
         """Capture the current valid HMD height as the user's standing reference."""
@@ -234,6 +244,10 @@ class PoseEstimator:
             self._candidate_posture_frames = 0
             self._lying_support_y_m = None
             self._last_output_lying = None
+            self._last_hip_position = None
+            self._last_update_timestamp = None
+            self._hip_transition_start_y = None
+            self._hip_transition_started_at = None
             return self._invalid_pose(diagnostic)
 
         hmd = frame.hmd
@@ -291,11 +305,18 @@ class PoseEstimator:
 
         output_is_lying = posture.startswith("lying_") or posture == "prone"
         if self._last_output_lying is not None and output_is_lying != self._last_output_lying:
-            # Never blend a standing/crouching tracker position into a lying
-            # pose (or vice versa). The first sample in the new posture seeds
-            # each filter at the current geometry instead of interpolating
-            # through an anatomically impossible in-between body.
+            # Drop filters from the previous posture so horizontal hip position
+            # immediately follows the current HMD-derived body anchor. Only the
+            # vertical hip coordinate is eased to avoid a sudden "drop" into laydown.
             self._position_filters.clear()
+            self._hip_transition_start_y = (
+                self._last_hip_position.y if self._last_hip_position is not None else None
+            )
+            self._hip_transition_started_at = (
+                self._last_update_timestamp
+                if self._last_update_timestamp is not None
+                else frame.timestamp
+            )
         self._last_output_lying = output_is_lying
 
         if posture.startswith("lying_") or posture == "prone":
@@ -313,30 +334,63 @@ class PoseEstimator:
             self._lying_support_y_m = None
             support_y_m = 0.0
 
-        hip, left_foot, right_foot = self._raw_tracker_positions(
+        raw_hip, raw_left_foot, raw_right_foot = self._raw_tracker_positions(
             posture=posture,
             frame=frame,
             heading_deg=heading,
             side_roll_deg=self._side_roll_deg,
             support_y_m=support_y_m,
         )
-        hip = self._smooth_position(1, hip, frame.timestamp)
-        left_foot = self._smooth_position(3, left_foot, frame.timestamp)
-        right_foot = self._smooth_position(4, right_foot, frame.timestamp)
+        filtered_hip = self._smooth_position(1, raw_hip, frame.timestamp)
+        hip_y = filtered_hip.y
+        if (
+            self._hip_transition_start_y is not None
+            and self._hip_transition_started_at is not None
+        ):
+            transition_timestamp = (
+                frame.timestamp
+                if math.isfinite(frame.timestamp)
+                else self._hip_transition_started_at + LYING_TRANSITION_SECONDS
+            )
+            elapsed = max(0.0, transition_timestamp - self._hip_transition_started_at)
+            progress = min(1.0, elapsed / LYING_TRANSITION_SECONDS)
+            eased = progress * progress * (3.0 - 2.0 * progress)
+            hip_y = self._hip_transition_start_y + (
+                raw_hip.y - self._hip_transition_start_y
+            ) * eased
+            if progress >= 1.0:
+                self._hip_transition_start_y = None
+                self._hip_transition_started_at = None
+        hip = Vec3(filtered_hip.x, hip_y, filtered_hip.z)
 
-        # Keep the filtered roll through posture transitions so returning to
-        # neutral or entering back-locked bed mode eases rather than snaps.
+        # GoGo Loco owns the final lower-body laydown animation. While lying,
+        # do not estimate feet or emit fake leg targets; the legacy foot fields
+        # remain inert and mirror the hip for compatibility with the pose model.
+        if output_is_lying:
+            left_foot = hip
+            right_foot = hip
+        else:
+            left_foot = self._smooth_position(3, raw_left_foot, frame.timestamp)
+            right_foot = self._smooth_position(4, raw_right_foot, frame.timestamp)
+
+        self._last_hip_position = hip
+        self._last_update_timestamp = (
+            frame.timestamp if math.isfinite(frame.timestamp) else None
+        )
+
+        # Keep the inferred roll for the preview, but do not send it as a hip
+        # rotation while lying: the avatar animation supplies the final pose.
         side_roll = self._side_roll_deg
-        rotation = Euler3(0.0, heading, side_roll)
         skeleton, tracker_poses = self._build_skeleton(
             frame, posture, hip, left_foot, right_foot, heading, side_roll, support_y_m
         )
+        hip_tracker = tracker_poses[0]
         return EstimatedPose(
             posture=posture,
             confidence=max(0.0, min(1.0, confidence)),
-            hip=TrackerPose(1, hip, rotation),
-            left_foot=TrackerPose(3, left_foot, rotation),
-            right_foot=TrackerPose(4, right_foot, rotation),
+            hip=hip_tracker,
+            left_foot=TrackerPose(3, left_foot, hip_tracker.rotation),
+            right_foot=TrackerPose(4, right_foot, hip_tracker.rotation),
             side_roll_deg=side_roll,
             bed_supported=bed_supported,
             valid=True,
@@ -387,19 +441,19 @@ class PoseEstimator:
         half_shoulder = height * self.config.body.shoulder_width_ratio * 0.5
         left_shoulder = _vec_add(shoulder_center, _vec_scale(right, -half_shoulder))
         right_shoulder = _vec_add(shoulder_center, _vec_scale(right, half_shoulder))
-        half_hip = height * self.config.body.stance_width_ratio * 0.25
-        left_hip = _vec_add(hip, _vec_scale(right, -half_hip))
-        right_hip = _vec_add(hip, _vec_scale(right, half_hip))
-        left_ankle = Vec3(left_foot.x, left_foot.y + 0.045, left_foot.z)
-        right_ankle = Vec3(right_foot.x, right_foot.y + 0.045, right_foot.z)
-        foot_length = height * self.config.body.foot_length_ratio
-        left_toe = _vec_add(left_foot, _vec_scale(forward, foot_length))
-        right_toe = _vec_add(right_foot, _vec_scale(forward, foot_length))
-
-        thigh = height * self.config.body.thigh_ratio
-        shin = height * self.config.body.shin_ratio
-        left_knee, _ = solve_two_bone_ik(left_hip, left_ankle, thigh, shin, forward)
-        right_knee, _ = solve_two_bone_ik(right_hip, right_ankle, thigh, shin, forward)
+        if not lying:
+            half_hip = height * self.config.body.stance_width_ratio * 0.25
+            left_hip = _vec_add(hip, _vec_scale(right, -half_hip))
+            right_hip = _vec_add(hip, _vec_scale(right, half_hip))
+            left_ankle = Vec3(left_foot.x, left_foot.y + 0.045, left_foot.z)
+            right_ankle = Vec3(right_foot.x, right_foot.y + 0.045, right_foot.z)
+            foot_length = height * self.config.body.foot_length_ratio
+            left_toe = _vec_add(left_foot, _vec_scale(forward, foot_length))
+            right_toe = _vec_add(right_foot, _vec_scale(forward, foot_length))
+            thigh = height * self.config.body.thigh_ratio
+            shin = height * self.config.body.shin_ratio
+            left_knee, _ = solve_two_bone_ik(left_hip, left_ankle, thigh, shin, forward)
+            right_knee, _ = solve_two_bone_ik(right_hip, right_ankle, thigh, shin, forward)
 
         def controller_valid(value: Transform | None) -> bool:
             if value is None or not value.valid:
@@ -453,34 +507,44 @@ class PoseEstimator:
                 source=source,
             )
 
-        skeleton = (
+        skeleton_parts = [
             joint("head", head, 0.99, "hmd", frame.hmd.rotation),
             joint("neck", neck, 0.72),
             joint("chest", chest, 0.58),
             joint("pelvis", hip, 0.62),
             joint("left_shoulder", left_shoulder, 0.58),
             joint("right_shoulder", right_shoulder, 0.58),
-            joint("left_hip", left_hip, 0.58),
-            joint("right_hip", right_hip, 0.58),
             joint("left_elbow", left_elbow, left_elbow_conf),
             joint("right_elbow", right_elbow, right_elbow_conf),
             joint("left_hand", left_hand, left_hand_conf, left_source, left_hand_rotation),
             joint("right_hand", right_hand, right_hand_conf, right_source, right_hand_rotation),
-            joint("left_knee", left_knee, 0.52),
-            joint("right_knee", right_knee, 0.52),
-            joint("left_ankle", left_ankle, 0.52),
-            joint("right_ankle", right_ankle, 0.52),
-            joint("left_foot", left_foot, 0.52),
-            joint("right_foot", right_foot, 0.52),
-            joint("left_toe", left_toe, 0.46),
-            joint("right_toe", right_toe, 0.46),
-        )
-        trackers = (
-            TrackerPose(1, hip, rotation), TrackerPose(2, chest, rotation),
-            TrackerPose(3, left_foot, rotation), TrackerPose(4, right_foot, rotation),
-            TrackerPose(5, left_knee, rotation), TrackerPose(6, right_knee, rotation),
-            TrackerPose(7, left_elbow, rotation), TrackerPose(8, right_elbow, rotation),
-        )
+        ]
+        if not lying:
+            skeleton_parts.extend((
+                joint("left_hip", left_hip, 0.58),
+                joint("right_hip", right_hip, 0.58),
+                joint("left_knee", left_knee, 0.52),
+                joint("right_knee", right_knee, 0.52),
+                joint("left_ankle", left_ankle, 0.52),
+                joint("right_ankle", right_ankle, 0.52),
+                joint("left_foot", left_foot, 0.52),
+                joint("right_foot", right_foot, 0.52),
+                joint("left_toe", left_toe, 0.46),
+                joint("right_toe", right_toe, 0.46),
+            ))
+        skeleton = tuple(skeleton_parts)
+        if lying:
+            # Preserve avatar heading, but do not send inferred roll to fight
+            # GoGo Loco's authored lower-body animation.
+            tracker_rotation = Euler3(0.0, heading_deg, 0.0)
+            trackers = (TrackerPose(1, hip, tracker_rotation),)
+        else:
+            trackers = (
+                TrackerPose(1, hip, rotation), TrackerPose(2, chest, rotation),
+                TrackerPose(3, left_foot, rotation), TrackerPose(4, right_foot, rotation),
+                TrackerPose(5, left_knee, rotation), TrackerPose(6, right_knee, rotation),
+                TrackerPose(7, left_elbow, rotation), TrackerPose(8, right_elbow, rotation),
+            )
         return skeleton, trackers
 
     def _raw_tracker_positions(
@@ -494,53 +558,21 @@ class PoseEstimator:
     ) -> tuple[Vec3, Vec3, Vec3]:
         head = frame.hmd.position
         height = self.config.height_m
-        stance_width = height * self.config.body.stance_width_ratio
-
         if posture.startswith("lying_") or posture == "prone":
             support_y = support_y_m
             angle = math.radians(heading_deg)
             forward_x, forward_z = math.sin(angle), math.cos(angle)
-            across_x, across_z = math.cos(angle), -math.sin(angle)
-            # `hip_from_head_ratio` is the head-to-hip torso segment; the
-            # calibrated leg ratio then extends from the hip to the feet.
+            # Use only the torso proportion for the hip. The avatar animation
+            # supplies the lower-body laydown, so BodyFlow makes no leg targets.
             hip_distance = height * self.config.body.hip_from_head_ratio
-            # Place the feet at the actual two-segment leg reach. The old
-            # fixed 0.50-height extension exceeded thigh+shin length once the
-            # vertical and lateral offsets were included, forcing IK to clamp.
-            max_leg_reach = height * (
-                self.config.body.thigh_ratio + self.config.body.shin_ratio
-            )
-            hip_side_offset = stance_width * 0.25
-            vertical_leg_offset = 0.025  # hip to ankle after the ankle's 4.5 cm lift
-            max_forward_reach = math.sqrt(max(
-                0.0,
-                max_leg_reach * max_leg_reach
-                - hip_side_offset * hip_side_offset
-                - vertical_leg_offset * vertical_leg_offset,
-            ))
-            forward_leg_reach = min(
-                height * self.config.body.leg_length_ratio,
-                max_forward_reach,
-            )
-            foot_distance = hip_distance + forward_leg_reach
             hip = Vec3(
                 head.x + forward_x * hip_distance,
                 support_y + 0.14,
                 head.z + forward_z * hip_distance,
             )
-            foot_center_x = head.x + forward_x * foot_distance
-            foot_center_z = head.z + forward_z * foot_distance
-            left = Vec3(
-                foot_center_x - across_x * stance_width / 2.0,
-                support_y + 0.07,
-                foot_center_z - across_z * stance_width / 2.0,
-            )
-            right = Vec3(
-                foot_center_x + across_x * stance_width / 2.0,
-                support_y + 0.07,
-                foot_center_z + across_z * stance_width / 2.0,
-            )
-            return hip, left, right
+            return hip, hip, hip
+
+        stance_width = height * self.config.body.stance_width_ratio
 
         if posture == "standing":
             hip_y = max(0.0, head.y - height * self.config.body.hip_from_head_ratio)
