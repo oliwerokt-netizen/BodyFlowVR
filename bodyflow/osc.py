@@ -120,11 +120,12 @@ class OscSender:
         self,
         pose: EstimatedPose,
         enabled: bool,
+        head: Transform | None = None,
     ) -> list[tuple[str, list[float]]]:
         """Return preview messages or send them only after explicit enablement."""
         if not enabled:
             return []
-        messages = build_tracker_messages(pose, mode=self.tracker_mode)
+        messages = build_tracker_messages(pose, mode=self.tracker_mode, head=head)
         if not messages:
             return []
         if self.dry_run:
