@@ -346,6 +346,22 @@ def test_bed_head_above_configured_height_limit_is_not_lying_on_entry(bed_config
     assert posture != "lying_back"
     assert bed_supported is False
 
+def test_low_head_above_bed_limit_remains_non_laying_until_outside_bed_zone(bed_config):
+    bed = replace(bed_config.bed, head_height_limit_m=0.50)
+    config = replace(bed_config, bed=bed)
+
+    inside, _, supported_inside, _ = classify_posture(
+        frame(x=0.0, y=0.53), config, standing_hmd_height_m=1.65
+    )
+    outside, _, supported_outside, _ = classify_posture(
+        frame(x=3.0, y=0.53), config, standing_hmd_height_m=1.65
+    )
+
+    assert inside == "sitting"
+    assert supported_inside is False
+    assert outside == "lying_back"
+    assert supported_outside is False
+
 
 def test_bed_height_corridor_has_head_movement_release_buffer(bed_config):
     bed = replace(bed_config.bed, head_height_limit_m=0.50)
