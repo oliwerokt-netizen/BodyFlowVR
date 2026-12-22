@@ -164,25 +164,27 @@ def test_gogo_loco_automates_sitting_crouch_laydown_and_return():
     ]
 
 
-def test_tracker_stream_is_enabled_only_while_standing():
+def test_tracker_stream_stays_live_and_updates_across_all_postures():
     frames = [
         posture_frame(20.00),
-        posture_frame(20.03, y=0.95),
-        posture_frame(20.06, y=0.95),
-        posture_frame(20.09, y=1.10),
-        posture_frame(20.12, y=1.10),
+        posture_frame(20.03, y=1.10),
+        posture_frame(20.06, y=1.10),
+        posture_frame(20.09, lying=True),
+        posture_frame(20.12, lying=True),
         posture_frame(20.15, lying=True),
     ]
     sender = FakeSender()
     pipeline = TrackingPipeline(SequenceSource(frames), PoseEstimator(AppConfig()), sender)
     pipeline.set_osc_enabled(True)
 
-    for _ in frames:
-        pipeline.process_once()
+    poses = [pipeline.process_once() for _ in frames]
 
-    assert [enabled for _, enabled, _ in sender.calls] == [
-        True, False, False, False, False, False
-    ]
+    assert [enabled for _, enabled, _ in sender.calls] == [True] * len(frames)
+    assert poses[0].posture == "standing"
+    assert poses[1].posture == "crouching"
+    assert poses[3].posture == "lying_back"
+    assert poses[0].hip.position.y != poses[1].hip.position.y
+    assert sender.calls[0][0].hip.position.y != sender.calls[1][0].hip.position.y
 
 
 
